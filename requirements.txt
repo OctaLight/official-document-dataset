@@ -1,8 +1,21 @@
+# Runtime dependencies
+#
+# NOTE: real document data is NOT distributed with this repository.
+# See DATA_LICENSE.md for the code/data licensing boundary.
+
 requests>=2.31.0,<3.0
 beautifulsoup4>=4.12.0,<5.0
 PyYAML>=6.0,<7.0
+
+# Chinese word segmentation for keyword extraction (scripts/analyzer/keyword_extractor.py).
+# Optional at runtime: the extractor falls back to regex-based segmentation when absent,
+# but keyword quality degrades to fixed 2-4 char windows. Declared here so that the
+# crawl -> process -> index pipeline produces proper keywords by default.
+jieba>=0.42.1,<0.50
+
 fastapi>=0.104.0,<1.0
 uvicorn>=0.24.0,<1.0
 pydantic>=2.5.0,<3.0
-# 注：python-dotenv 已移除（代码中未使用）。
-# schema 校验为可选依赖，见 requirements-dev.txt 中的 jsonschema。
+
+# Note: python-dotenv was removed (not used anywhere in the codebase).
+# For schema validation (jsonschema) install the dev extra: pip install -r requirements-dev.txt

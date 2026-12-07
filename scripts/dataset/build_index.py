@@ -26,6 +26,60 @@ def escape_fts_query(keyword: str) -> str:
     return '"' + keyword.replace('"', '""') + '"'
 
 
+# 用于分词的句子分隔符（中英文标点）
+_SENTENCE_SPLIT_RE = re.compile(r'[\s，。、；：！？“”‘’（）《》〈〉【】…\-—_,.;:!?()\[\]{}"\']+')
+
+
+def _segment_with_jieba(text: str) -> List[str]:
+    """用 jieba 分词（与 KeywordExtractor 保持一致的词粒度）"""
+    try:
+        import jieba
+    except ImportError:
+        return []
+    tokens = []
+    for token in jieba.cut(text, cut_all=False):
+        token = token.strip()
+        # 仅保留长度 >= 2 的中文词（英文/数字词对中文检索无意义，且 trigram 不覆盖）
+        if len(token) >= 2 and re.fullmatch(r'[\u4e00-\u9fff]{2,8}', token):
+            tokens.append(token)
+    return tokens
+
+
+def _segment_fallback(text: str) -> List[str]:
+    """jieba 不可用时的降级分词：先按标点切句，再取句内 2/3 字连续子串。
+
+    与旧版的全文滑窗不同，这里不会跳句/跳词拼接，避免造出“工智能产”这类假词。
+    """
+    tokens = []
+    for segment in _SENTENCE_SPLIT_RE.split(text):
+        if not segment:
+            continue
+        # 保留完整片段（如“粮食安全底线”本身）
+        if re.fullmatch(r'[\u4e00-\u9fff]{2,8}', segment):
+            tokens.append(segment)
+        # 再补充滑动的 2 字与 3 字窗口（仅限同一句子内部）
+        for size in (2, 3):
+            for start in range(0, max(0, len(segment) - size + 1)):
+                window = segment[start:start + size]
+                if re.fullmatch(r'[\u4e00-\u9fff]{%d}' % size, window):
+                    tokens.append(window)
+    return tokens
+
+
+def _segment_for_index(text: str) -> List[str]:
+    """为 fulltext_index 生成分词结果（保序去重）"""
+    if not text:
+        return []
+    tokens = _segment_with_jieba(text) or _segment_fallback(text)
+    seen = set()
+    result = []
+    for token in tokens:
+        if token not in seen:
+            seen.add(token)
+            result.append(token)
+    return result
+
+
 def create_schema(conn: sqlite3.Connection) -> None:
     """创建数据库表结构（可独立初始化或随构建执行）"""
     cursor = conn.cursor()
@@ -160,10 +214,17 @@ class IndexBuilder:
             logger.warning(f"FTS5 insert skipped for {doc.get('id')}: {e}")
 
     def _build_fulltext_index(self, cursor, doc: Dict):
-        """legacy 分词索引（保留兼容，检索不再依赖它）"""
+        """构建 legacy 词条表（短词降级检索依赖它）
+
+        修复说明：
+        - 原实现用 `re.findall(r'[\u4e00-\u9fff]{2,4}', content)` 做“滑窗”切词，
+          产出的是 "工智能产"、"发展加强" 这类跳词垃圾词条，并且会把不存在的词
+          （如“粮食安全”）写入无关文档，造成误命中。
+        - 现改为：优先用 jieba 真实分词（与关键词提取器一致），jieba 不可用时
+          回退到按标点切句 + 2/3 字组合；同时去重，避免重复写入肨胀索引。
+        """
         doc_id = doc.get('id')
-        content = doc.get('content', '')
-        words = re.findall(r'[\u4e00-\u9fff]{2,4}', content)
+        words = _segment_for_index(doc.get('content', ''))
         for i, word in enumerate(words[:2000]):  # 限制单篇词条数，避免索引膨胀
             cursor.execute('''
                 INSERT OR REPLACE INTO fulltext_index (doc_id, word, position)

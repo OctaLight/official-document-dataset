@@ -7,6 +7,7 @@
 - 文档数量: 以运行时统计接口 `GET /api/statistics` 返回为准
 - 无数据时：检索接口返回空结果集（`total=0`），不会报错；先运行 `python main.py init-example` 或按 README 抓取真实数据
 - CORS：默认仅允许本地来源；用环境变量 `ODDS_CORS_ORIGINS`（逗号分隔）配置白名单
+- 服务版本：`1.2.0`（见 `GET /` 返回的 `version` 字段）
 
 ## API端点
 
@@ -66,6 +67,15 @@ GET /api/documents/{doc_id}/related?limit=10
 ```
 
 **响应:** 当前文档和相关文档列表
+
+**错误响应:**
+
+| 状态码 | 含义 |
+|--------|------|
+| `404` | 文档不存在 |
+| `503` | 索引库尚未构建（先运行 `python main.py init-example`，或 `crawl` + `index`）|
+
+> 此前这两种情况都会透传成 `200` + `{"error": "Document not found"}`，调用方无法区分。
 
 ### 5. 推荐文档结构
 

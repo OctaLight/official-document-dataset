@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Official Document Intelligence Service",
     description="官方文献结构化分析与检索服务",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan
 )
 
@@ -109,7 +109,7 @@ async def root():
     """根路径"""
     return {
         "service": "Official Document Intelligence Service",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "endpoints": {
             "search": "/api/search",
             "document": "/api/documents/{doc_id}",
@@ -172,7 +172,17 @@ async def get_related_documents(doc_id: str, limit: int = 10):
     if not search_service:
         raise HTTPException(status_code=503, detail="Search service not initialized")
     
-    return search_service.get_related_documents(doc_id, limit)
+    result = search_service.get_related_documents(doc_id, limit)
+    error = result.get('error')
+    if error == 'document_not_found':
+        raise HTTPException(status_code=404, detail="Document not found")
+    if error == 'database_not_found':
+        # 索引库尚未构建：明确区分于“文档不存在”（后者是 404）
+        raise HTTPException(
+            status_code=503,
+            detail="Index database not built. Run 'python main.py init-example' or crawl+index first."
+        )
+    return result
 
 
 @app.post("/api/recommend/structure", response_model=StructureRecommendResponse)

@@ -78,14 +78,20 @@ class DocumentSearchService:
 
         if keywords:
             if len(keywords) >= 3 and self._fts_available():
+                # FTS5 trigram 要求查询至少 3 个字符（SQLite 设计限制，
+                # 如 trigram 索引下 "乡村"/"人工" 这类二字词永远 0 命中），
+                # 因此仅 3 字及以上走 FTS，短词交给下方 LIKE 降级。
                 joins = "JOIN documents_fts f ON f.id = d.id"
                 where.append("documents_fts MATCH ?")
                 params.append(_fts_phrase(keywords))
             else:
-                # 短词或 FTS 不可用：降级 LIKE（标题/关键词/legacy 词条）
-                where.append('''(d.title LIKE ? OR d.id IN (
+                # 短词（1-2 字）或 FTS 不可用：降级 LIKE。
+                # 注：documents 表不存正文（仅 content_length），因此正文命中
+                # 依赖 legacy 的 fulltext_index 词条表（由 build_index 按 2-4 字滑窗写入）。
+                like = f'%{keywords}%'
+                where.append('''(d.title LIKE ? OR d.keywords LIKE ? OR d.id IN (
                     SELECT doc_id FROM fulltext_index WHERE word LIKE ?))''')
-                params.extend([f'%{keywords}%', f'%{keywords}%'])
+                params.extend([like, like, like])
 
         if category:
             where.append('d.category = ?'); params.append(category)
@@ -143,10 +149,18 @@ class DocumentSearchService:
 
     def search_by_theme(self, theme: str, limit: int = 20) -> Dict[str, Any]:
         limit = max(0, min(int(limit), 100))
+        empty = {'query': {'theme': theme},
+                 'result': {'total': 0, 'count': 0, 'documents': []},
+                 'timestamp': datetime.now().isoformat()}
         if not self.db_path.exists():
-            return {'query': {'theme': theme}, 'result': {'total': 0, 'documents': []},
-                    'timestamp': datetime.now().isoformat()}
+            return empty
         with self._connect() as conn:
+            # total 必须是“匹配总数”而非截断后的数量（与 search() 保持一致）
+            total = conn.execute('''
+                SELECT COUNT(DISTINCT d.id) FROM documents d
+                JOIN theme_index ti ON d.id = ti.doc_id
+                WHERE ti.theme_name LIKE ?
+            ''', (f'%{theme}%',)).fetchone()[0]
             rows = conn.execute('''
                 SELECT DISTINCT d.* FROM documents d
                 JOIN theme_index ti ON d.id = ti.doc_id
@@ -155,18 +169,19 @@ class DocumentSearchService:
             documents = [dict(r) for r in rows]
         return {
             'query': {'theme': theme},
-            'result': {'total': len(documents), 'documents': documents},
+            'result': {'total': total, 'count': len(documents), 'documents': documents},
             'timestamp': datetime.now().isoformat()
         }
 
     def get_related_documents(self, doc_id: str, limit: int = 10) -> Dict[str, Any]:
         limit = max(0, min(int(limit), 50))
         if not self.db_path.exists():
-            return {'error': 'Document not found'}
+            # 调用方（API 层）据此返回 404，而不是把错误当正常结果透传成 200
+            return {'error': 'database_not_found', 'doc_id': doc_id, 'related_documents': []}
         with self._connect() as conn:
             row = conn.execute('SELECT * FROM documents WHERE id = ?', (doc_id,)).fetchone()
             if not row:
-                return {'error': 'Document not found'}
+                return {'error': 'document_not_found', 'doc_id': doc_id, 'related_documents': []}
             current = dict(row)
 
             keywords = json.loads(current.get('keywords', '[]') or '[]')[:5]
@@ -294,21 +309,9 @@ class StructureRecommendationService:
         }
 
     def _infer_doc_type(self, title: str) -> str:
-        if not title:
-            return '其他'
-        type_keywords = {
-            '讲话': ['讲话', '强调', '指出'],
-            '会议': ['会议', '座谈', '研讨'],
-            '考察': ['考察', '调研', '视察'],
-            '会见': ['会见', '会谈', '会晤'],
-            '出访': ['出访', '访问', '出席'],
-            '指示': ['指示'],
-        }
-        for doc_type, keywords in type_keywords.items():
-            for keyword in keywords:
-                if keyword in title:
-                    return doc_type
-        return '其他'
+        """推断文档类型（统一使用 scripts.service.doc_types，与 outline 保持一致）"""
+        from scripts.service.doc_types import infer_doc_type
+        return infer_doc_type(title)
 
     def get_patterns(self) -> Dict:
         return {

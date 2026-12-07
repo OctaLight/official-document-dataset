@@ -85,7 +85,9 @@ class CrawlerConfig:
                     'url': 'https://jhsjk.people.cn/',
                     'base_url': 'https://jhsjk.people.cn',
                     'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    'rate_limit': 1
+                    'rate_limit': 1,
+                    # 站点级默认来源：详情页未能识别出具体媒体时使用
+                    'default_source': '人民网'
                 },
                 'categories': {
                     'latest': {'form_id': '701', 'name': '最新'},
@@ -135,6 +137,10 @@ class CrawlerConfig:
     
     def get_rate_limit(self) -> float:
         return self.config['sources']['primary'].get('rate_limit', 1)
+
+    def get_default_source(self) -> str:
+        """站点级默认来源（详情页未识别出具体媒体时使用，避免 source 为空）"""
+        return self.config['sources']['primary'].get('default_source', '人民网')
     
     def get_category_form_id(self, category: str) -> str:
         """获取分类的form_id"""

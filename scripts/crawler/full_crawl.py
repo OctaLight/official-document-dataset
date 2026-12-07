@@ -145,6 +145,10 @@ class FullDataCrawler(BaseCrawler):
         
         article.update(metadata)
         
+        # 未识别出具体媒体时，回退到站点级默认来源，避免 source 为空
+        if not article.get('source'):
+            article['source'] = self.config.get_default_source()
+        
         return article
     
     def fetch_all_details(self, articles: List[Dict], batch_size: int = 5) -> List[Dict]:

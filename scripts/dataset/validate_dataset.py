@@ -101,9 +101,54 @@ class DatasetValidator:
     def validate_file(self, file_path: Path) -> Dict:
         """验证文件"""
         with open(file_path, 'r', encoding='utf-8') as f:
-            documents = [json.loads(line) for line in f]
+            documents = [json.loads(line) for line in f if line.strip()]
         
         return self.validate(documents)
+
+    def validate_strict(self, documents: List[Dict]) -> Dict[str, Any]:
+        """使用 jsonschema 对 schemas/document.schema.json 做严格校验。
+
+        内置 `validate()` 只检查必填字段与 URL 前缀，不会发现 enum / pattern
+        不一致（例如 document_type 缺 '指示'、themes.role 与 TopicExtractor
+        输出不一致、document_subtype 出现 enum 外的 '一般'）。
+
+        jsonschema 未安装时抛 ImportError（调用方可选择降级跳过或失败）。
+        """
+        try:
+            import jsonschema
+        except ImportError as e:  # pragma: no cover
+            raise ImportError(
+                "--strict 需要 jsonschema；请执行 pip install jsonschema "
+                "（见 requirements-dev.txt）"
+            ) from e
+
+        schema = self.schema or {}
+        if not schema:
+            raise FileNotFoundError(f"Schema not found: {self.schema_path}")
+        jsonschema.Draft7Validator.check_schema(schema)
+        validator = jsonschema.Draft7Validator(schema)
+
+        results = {
+            'total': len(documents),
+            'valid': 0,
+            'invalid': 0,
+            'warnings': [],
+            'errors': [],
+            'details': []
+        }
+
+        for i, doc in enumerate(documents):
+            errors = sorted(validator.iter_errors(doc), key=lambda e: list(e.path))
+            if not errors:
+                results['valid'] += 1
+                continue
+            results['invalid'] += 1
+            doc_id = doc.get('id', f'index_{i}')
+            for err in errors:
+                location = '/'.join(str(p) for p in err.path) or '(root)'
+                results['errors'].append(f"{doc_id} [{location}]: {err.message}")
+
+        return results
     
     def generate_report(self, results: Dict, output_path: Path = None) -> str:
         """生成验证报告"""
@@ -140,6 +185,9 @@ def main():
     parser = argparse.ArgumentParser(description='验证数据集')
     parser.add_argument('--input', '-i', required=True, help='数据集文件')
     parser.add_argument('--output', '-o', help='输出报告文件')
+    parser.add_argument('--strict', action='store_true',
+                        help='额外执行 JSON Schema 严格校验（enum/pattern/format），'
+                             '存在不合规文档时以非零退出码失败')
     
     args = parser.parse_args()
     
@@ -148,6 +196,31 @@ def main():
     
     report = validator.generate_report(results, Path(args.output) if args.output else None)
     print(report)
+    
+    exit_code = 0
+    
+    if args.strict:
+        strict = validator.validate_strict(
+            [json.loads(line) for line in Path(args.input).read_text(encoding='utf-8').splitlines() if line.strip()]
+        )
+        print(f"\n严格 Schema 校验（{validator.schema_path}）")
+        print('=' * 50)
+        print(f"合规文档: {strict['valid']}/{strict['total']}")
+        print(f"不合规文档: {strict['invalid']}")
+        if strict['errors']:
+            print("\n不合规详情:")
+            print('-' * 50)
+            for error in strict['errors'][:30]:
+                print(f"  - {error}")
+            if len(strict['errors']) > 30:
+                print(f"  ... 共 {len(strict['errors'])} 条错误")
+            exit_code = 1
+    
+    # 内置校验发现错误时也应以非零退出（以前无论多少错误都返回 0）
+    if results['invalid']:
+        exit_code = 1
+    
+    raise SystemExit(exit_code)
 
 
 if __name__ == '__main__':

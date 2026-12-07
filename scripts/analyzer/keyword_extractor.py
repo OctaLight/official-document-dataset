@@ -5,7 +5,6 @@
 """
 
 import re
-import jieba
 import logging
 from typing import List, Dict, Set
 from collections import Counter
@@ -13,11 +12,14 @@ from collections import Counter
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# 尝试导入jieba，如果没有则使用简单分词
+# jieba 为可选依赖：缺失时自动降级到 _simple_tokenize，不影响主链路运行。
+# 注意：jieba.posseg 是子模块，必须显式 import，不能依赖 `import jieba` 后的属性访问。
 try:
     import jieba
+    import jieba.posseg
     HAS_JIEBA = True
 except ImportError:
+    jieba = None
     HAS_JIEBA = False
     logger.warning("jieba not installed, using simple word segmentation")
 
@@ -102,14 +104,28 @@ class KeywordExtractor:
         return keywords
     
     def _jieba_tokenize(self, text: str) -> List[str]:
-        """使用jieba分词"""
+        """使用 jieba.posseg 分词并保留词性
+
+        修复说明：
+        - 原实现调用 jieba.cut()，它产出的是 str（不是 (word, flag) 元组），
+          因此 `for word, flag in ...` 会把单个汉字拆成两个字符，任何文本都抛
+          ValueError，导致 build_dataset 每篇文档都处理失败（产出 0 篇）。
+          需要词性时应使用 jieba.posseg.cut()。
+        - jieba 不可用时回退到简单分词，保证主链路不中断。
+        """
+        if not HAS_JIEBA:
+            return self._simple_tokenize(text)
+
         words = []
-        for word, flag in jieba.cut(text, cut_all=False):
-            # 保留名词、动词、形容词
-            if flag in self.NOUN_FLAGS | self.VERB_FLAGS | self.ADJ_FLAGS:
-                words.append(word)
-            elif len(word) >= 2:
-                words.append(word)
+        allowed = self.NOUN_FLAGS | self.VERB_FLAGS | self.ADJ_FLAGS
+        try:
+            for token in jieba.posseg.cut(text):  # noqa: 子模块已在模块顶部显式 import
+                # 保留名词、动词、形容词；其余词长度>=2 也保留
+                if token.flag in allowed or len(token.word) >= 2:
+                    words.append(token.word)
+        except Exception as e:  # jieba 内部分词异常不应中断整篇处理
+            logger.warning(f"jieba.posseg failed ({e}); falling back to simple tokenize")
+            return self._simple_tokenize(text)
         return words
     
     def _simple_tokenize(self, text: str) -> List[str]:

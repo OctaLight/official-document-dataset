@@ -1,4 +1,14 @@
+# Development / test dependencies
 -r requirements.txt
+
 pytest>=7.4,<9.0
 httpx>=0.24,<1.0
-# jsonschema 为可选：DatasetValidator 已内置轻量校验，无需此依赖即可验证核心字段
+
+# Strict JSON Schema validation, used by:
+#   - scripts/dataset/validate_dataset.py --strict
+#   - tests/test_pipeline.py
+# The builtin DatasetValidator works without this package (required-field checks only),
+# but it cannot catch enum/pattern drift between schemas/*.json and code output.
+# That blind spot is why defects such as a missing "指示" entry in the document_type
+# enum and an out-of-enum document_subtype value ("一般") went unnoticed for a long time.
+jsonschema>=4.18,<5.0

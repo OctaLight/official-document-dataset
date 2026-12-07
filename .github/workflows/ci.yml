@@ -21,7 +21,11 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Compile all modules
         run: python -m compileall -q .
-      - name: Validate example dataset
+      - name: Validate example dataset (builtin validator)
         run: python scripts/dataset/validate_dataset.py -i examples/sample_documents.jsonl
+      # 内置验证器只查必填字段与 URL 前缀；这一步用 jsonschema 做真正的
+      # enum / pattern / format 校验，防止 schema 与代码产出漂移。
+      - name: Validate example dataset against JSON Schema
+        run: python scripts/dataset/validate_dataset.py -i examples/sample_documents.jsonl --strict
       - name: Run tests
         run: python -m pytest tests/ -q

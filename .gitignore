@@ -18,8 +18,10 @@ scripts/crawler/data/
 
 # JSONL dataset (large files)
 *.jsonl
-# Exception: bundled synthetic sample used by init-example and CI validation
-!examples/sample_documents.jsonl
+# Exception: synthetic sample data bundled for `init-example`, tests and CI validation.
+# Use a directory-scoped pattern so that additional fixtures added under examples/
+# are not silently excluded the same way sample_documents.jsonl was before.
+!examples/**/*.jsonl
 
 # Test & tooling caches
 .pytest_cache/

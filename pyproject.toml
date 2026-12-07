@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "official-document-dataset"
+version = "1.2.0"
+description = "Official Document Intelligence Dataset and Service: retrieval, structure analysis, pattern matching and outline generation for AI/Agent systems"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["dataset", "retrieval", "fts5", "document-structure", "rag", "agent"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Text Processing :: Markup",
+]
+
+# Runtime dependencies. Note: real data is NOT distributed with this repository;
+# see DATA_LICENSE.md for the data/code licensing boundary.
+dependencies = [
+    "requests>=2.31.0,<3.0",
+    "beautifulsoup4>=4.12.0,<5.0",
+    "PyYAML>=6.0,<7.0",
+    "jieba>=0.42.1,<0.50",
+    "fastapi>=0.104.0,<1.0",
+    "uvicorn>=0.24.0,<1.0",
+    "pydantic>=2.5.0,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4,<9.0",
+    "httpx>=0.24,<1.0",
+    # Strict JSON Schema validation used by tests and CI (`validate_dataset.py --strict`).
+    # Not required at runtime: the builtin DatasetValidator works without it.
+    "jsonschema>=4.18,<5.0",
+]
+
+[project.scripts]
+odd = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+# Keep the rule set conservative: this repository is maintained incrementally,
+# and a large-scale lint cleanup would obscure real regressions.
+select = ["F", "E9"]
+ignore = ["E501"]

@@ -113,16 +113,23 @@ class MetadataExtractor:
         """提取文档子类型"""
         text = f"{title} {content}"
         
-        if '重要' in text and '讲话' in text:
+        # 返回值必须落在 document.schema.json 的 document_subtype enum 内：
+        # [重要讲话, 重要指示, 一般讲话, 一般指示]
+        # （原实现在未命中时返回 '一般'，不在 enum 中，导致真实数据集校验失败）
+        is_speech = '讲话' in text
+        is_instruction = '指示' in text
+        is_important = '重要' in text
+
+        if is_important and is_speech:
             return '重要讲话'
-        elif '重要' in text and '指示' in text:
+        if is_important and is_instruction:
             return '重要指示'
-        elif '讲话' in text:
-            return '讲话'
-        elif '指示' in text:
-            return '指示'
+        if is_speech:
+            return '一般讲话'
+        if is_instruction:
+            return '一般指示'
         
-        return '一般'
+        return ''
     
     def _extract_event(self, title: str, content: str) -> str:
         """提取事件名称"""

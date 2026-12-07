@@ -9,6 +9,7 @@ import hashlib
 import logging
 import sys
 import os
+import traceback
 from pathlib import Path
 from datetime import datetime
 from typing import List, Dict, Any
@@ -31,6 +32,18 @@ logger = logging.getLogger(__name__)
 class DatasetBuilder:
     """数据集构建器"""
     
+    # source 为 Schema 必填字段。当详情页未标注具体媒体时，
+    # 按原文链接域名回退到站点级来源，避免数据集因空 source 而校验失败。
+    SOURCE_BY_DOMAIN = (
+        ('jhsjk.people.cn', '人民网'),
+        ('people.cn', '人民网'),
+        ('12371.cn', '12371.cn'),
+        ('qstheory.cn', 'qstheory.cn'),
+        ('xinhuanet.com', '新华社'),
+        ('gov.cn', '中国政府网'),
+    )
+    DEFAULT_SOURCE = '未知来源'
+
     def __init__(self, raw_data_dir: Path, output_dir: Path):
         self.raw_data_dir = raw_data_dir
         self.output_dir = output_dir
@@ -47,6 +60,7 @@ class DatasetBuilder:
         logger.info(f"Building dataset from {len(raw_documents)} raw documents")
         
         processed_documents = []
+        failures: List[Dict[str, Any]] = []
         
         for i, raw_doc in enumerate(raw_documents):
             logger.info(f"Processing [{i+1}/{len(raw_documents)}]: {raw_doc.get('title', 'Unknown')[:40]}...")
@@ -80,13 +94,17 @@ class DatasetBuilder:
                 # 6. 提取关键词
                 keywords = self.keyword_extractor.extract(normalized_content, top_k=15)
                 
+                # 6.5 解析来源（Schema 必填）：原始值 -> 域名回退 -> 默认值
+                source_url = raw_doc.get('raw_url', '') or raw_doc.get('url', '')
+                source = (raw_doc.get('source') or '').strip() or self._resolve_source(source_url)
+                
                 # 7. 组装完整文档
                 processed_doc = {
                     'id': self._generate_id(raw_doc),
                     'title': raw_doc.get('title', ''),
                     'date': raw_doc.get('publish_date', ''),
-                    'source': raw_doc.get('source', ''),
-                    'source_url': raw_doc.get('raw_url', ''),
+                    'source': source,
+                    'source_url': source_url,
                     'category': raw_doc.get('category', ''),
                     'document_type': metadata.get('doc_type', ''),
                     'document_subtype': metadata.get('doc_subtype', ''),
@@ -112,12 +130,38 @@ class DatasetBuilder:
                 processed_documents.append(processed_doc)
                 
             except Exception as e:
-                logger.error(f"Error processing document {raw_doc.get('doc_id', 'Unknown')}: {e}")
+                # 记录失败详情（含完整 traceback）而不再静默吞掉，供上层判断是否为系统性故障
+                failures.append({
+                    'doc_id': raw_doc.get('doc_id', f'index_{i}'),
+                    'title': raw_doc.get('title', ''),
+                    'error': f"{type(e).__name__}: {e}",
+                    'traceback': traceback.format_exc()
+                })
+                logger.error(f"Error processing document {raw_doc.get('doc_id', 'Unknown')}: {e}",
+                             exc_info=True)
                 continue
+        
+        # 失败统计：区分“少量脏数据”与“系统性故障”
+        self.last_failures = failures
+        if failures:
+            logger.warning(f"Failed to process {len(failures)}/{len(raw_documents)} documents "
+                           f"(first error: {failures[0]['error']})")
+        if raw_documents and not processed_documents:
+            logger.error("All documents failed to process - this usually indicates a "
+                         "systemic bug rather than bad input data")
         
         logger.info(f"Successfully processed {len(processed_documents)} documents")
         return processed_documents
     
+    def _resolve_source(self, source_url: str) -> str:
+        """根据原文链接域名推断来源；无法识别时返回默认值（非空，满足 Schema 必填）"""
+        if source_url:
+            lowered = source_url.lower()
+            for domain, source in self.SOURCE_BY_DOMAIN:
+                if domain in lowered:
+                    return source
+        return self.DEFAULT_SOURCE
+
     def _generate_id(self, doc: Dict) -> str:
         """生成文档ID，满足 Schema pattern: ^people_\\d{8}_\\d+$。
 
@@ -224,11 +268,21 @@ class DatasetBuilder:
                 raw_documents = data.get('articles', data.get('documents', []))
         
         logger.info(f"Loaded {len(raw_documents)} raw documents")
-        
+        if not raw_documents:
+            raise ValueError(f"No raw documents found in {raw_file} (expected 'articles' or 'documents' key)")
+
         # 构建数据集
         processed_documents = self.build_dataset(raw_documents)
 
-        # v2: 将 schema/一致性校验接入主流程（验证器始终可用，无第三方依赖）
+        # 关键：有输入但一篇也没处理成功，判定为系统性故障而非脏数据，直接报错退出
+        if not processed_documents:
+            first = (getattr(self, 'last_failures', None) or [{}])[0]
+            raise RuntimeError(
+                f"Processing produced 0 documents from {len(raw_documents)} inputs. "
+                f"First failure: {first.get('error', 'unknown')}"
+            )
+
+        # schema/一致性校验接入主流程（验证器始终可用，无第三方依赖）
         try:
             from scripts.dataset.validate_dataset import DatasetValidator
             validation = DatasetValidator().validate(processed_documents)
@@ -240,8 +294,8 @@ class DatasetBuilder:
         except Exception as e:
             logger.warning(f"Dataset validation skipped: {e}")
 
-        # 保存数据集到指定路径
-        output_path = Path(output_file)
+        # 保存数据集到指定路径（以 output_dir 为根，--output 仅作为文件名）
+        output_path = self.output_dir / Path(output_file).name
         output_path.parent.mkdir(parents=True, exist_ok=True)
         self.save_dataset(processed_documents, output_path.name)
         

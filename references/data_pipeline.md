@@ -78,13 +78,33 @@ build_index.py - 构建检索索引
 | `scripts/parser/extract_metadata.py` | 元数据提取 |
 | `scripts/analyzer/structure_analyzer.py` | 结构分析 |
 | `scripts/dataset/build_dataset.py` | 数据集构建 |
-| `scripts/dataset/build_index.py` | 索引构建 |
+| `scripts/dataset/build_index.py` | 索引构建（FTS5 + legacy 词条表） |
+| `scripts/dataset/validate_dataset.py` | 数据集校验（`--strict` 走真 JSON Schema） |
 | `scripts/service/search.py` | 检索服务 |
+| `scripts/service/doc_types.py` | 文档类型推断（recommend 与 outline 共用） |
 | `scripts/service/document_builder.py` | 大纲生成 |
 | `update.py` | 统一入口 - 调用 update_recent.py 或 full_crawl.py |
 
 ## 数据合并
 
 所有数据源最终合并到:
-- `data/structured/all_documents.jsonl` - 完整数据集
-- `data/indexes/document_index.db` - 检索索引
+- `data/structured/documents.jsonl` - 完整数据集（由 `main.py process` / `full-pipeline` 生成）
+- `data/indexes/document_index.db` - 检索索引（由 `main.py index` 生成）
+
+> 路径约定：`DatasetBuilder` 只取 `--output` 的**文件名**，数据集固定写入 `data/structured/`。
+> 早期实现里 `full-pipeline` 传裸文件名会让数据集落到仓库根目录，与后续 `index` 读取路径不一致。
+
+## 检索实现说明
+
+索引层同时维护两套结构：
+
+1. **FTS5（`documents_fts`，trigram 分词）** —— 主力检索路径。
+   注意 SQLite trigram 的**设计限制：查询词需 ≥3 个字符**，
+   因此 "乡村"、"人工" 这类二字词走 FTS 永远 0 命中。
+2. **legacy 词条表（`fulltext_index`）** —— 短词（1-2 字）与 FTS 不可用时的降级路径，
+   同时匹配 `documents.title`、`documents.keywords` 与本表词条。
+
+`documents` 表**不存储正文**（仅存 `content_length`），所以正文命中完全依赖 `fulltext_index`。
+该表的词条由 jieba 真实分词生成；jieba 缺失时降级为「按标点切句 + 句内 2/3 字窗口」。
+早期实现用 `re.findall(r'[一-鿿]{2,4}')` 做全文滑窗，会造出
+"工智能产"、"发展加强" 这类跨词假词并写入无关文档，造成检索误命中。

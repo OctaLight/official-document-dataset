@@ -141,8 +141,9 @@ def main():
         output_dir = Path('data/structured')
         
         builder = DatasetBuilder(raw_data_dir, output_dir)
+        # --output 仅取文件名：数据集固定写入 data/structured/（见 build_dataset.run_full_pipeline）
         builder.run_full_pipeline(Path(args.input), args.output)
-        logger.info("数据处理完成")
+        logger.info(f"数据处理完成: {output_dir / Path(args.output).name}")
         
     elif args.command == 'index':
         logger.info("开始构建索引...")
@@ -183,7 +184,18 @@ def main():
         
     elif args.command == 'outline':
         from scripts.service.document_builder import DocumentOutlineBuilder
-        builder = DocumentOutlineBuilder(Path('knowledge/patterns'))
+        from scripts.service.search import DocumentSearchService
+
+        # 接入检索服务，否则 related_documents / evidence 永远为空
+        # （README 与 SKILL.md 承诺大纲输出包含“相关文献”与“参考证据”）
+        db_path = Path('data/indexes/document_index.db')
+        search_service = DocumentSearchService(db_path) if db_path.exists() else None
+        if search_service is None:
+            logger.warning("未找到索引库 data/indexes/document_index.db，"
+                           "大纲将不包含相关文献与证据（先运行 init-example 或 crawl+index）")
+
+        builder = DocumentOutlineBuilder(Path('knowledge/patterns'),
+                                        search_service=search_service)
         
         outline = builder.build_document_outline(
             topic=args.topic,
@@ -221,6 +233,7 @@ def main():
         output_dir = Path('data/structured')
         
         builder = DatasetBuilder(raw_data_dir, output_dir)
+        # 传入文件名（而非路径）：数据集由 DatasetBuilder 统一写入 output_dir
         processed_docs, stats = builder.run_full_pipeline(
             Path('data/raw/index/all_articles.json'),
             'documents.jsonl'

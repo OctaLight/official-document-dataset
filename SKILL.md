@@ -107,12 +107,15 @@ python main.py serve --port 8000
 3. **性能**：全量抓取可能耗时较长，建议增量更新日常使用
 4. **版权**：代码为 MIT；数据来自公开来源、不随仓库分发，仅供研究与非商业使用，详见 `DATA_LICENSE.md`
 5. **配置文件**：`config/sources.yaml` 可自定义数据源参数
-6. **运行时数据**：`data/` 目录下的 .db、.jsonl 文件是生成的，不提交 Git
+6. **运行时数据**：`data/` 目录下的 .db、.jsonl 文件是生成的，不提交 Git（`examples/` 下的合成示例除外）
+7. **空结果排查**：若检索返回 0 条，先确认索引库是否已构建（`python main.py init-example`）；
+   再看查询词长度 —— 2 字词走降级路径，只匹配标题/关键词/词条表，不匹配索引库中的正文
 
 ## 技术架构速览
 
 - **四层架构**：原始文档 → 元数据 → 结构分析 → 知识服务
 - **数据结构**：Schema 定义在 `schemas/document.schema.json`
 - **模式库**：`knowledge/patterns/*.json` 存储结构模式（当前 7 种）
-- **检索引擎**：SQLite FTS5 + trigram 全文索引（短词自动降级 LIKE）
+- **检索引擎**：SQLite FTS5 + trigram 全文索引。注意 SQLite trigram 要求查询词 ≥3 字符，
+  二字词（如「乡村」「人工」）由降级路径（标题 / 关键词 / legacy 词条表）兜住
 - **数据准备**：新克隆后先运行 `python main.py init-example` 载入示例，或按 README 抓取真实数据

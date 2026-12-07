@@ -1,9 +1,12 @@
 # 数据源配置
 sources:
   primary:
-    name: "人民网习近平系列重要讲话数据库"
+    name: "人民网·习近平系列重要讲话数据库"
     url: "https://jhsjk.people.cn/"
     base_url: "https://jhsjk.people.cn"
+    # 站点级默认来源：详情页未能识别出具体媒体（人民日报/新华社/求是）时使用，
+    # 避免 source 字段为空导致文档不满足 Schema 必填约束。
+    default_source: "人民网"
     user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     rate_limit: 1  # 每秒请求间隔（秒）
     

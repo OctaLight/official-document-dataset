@@ -97,13 +97,20 @@ AI Agent 再基于这些结构与资料生成最终正文。
 ### 环境要求
 
 - Python 3.9+
-- 依赖包见 requirements.txt
+- SQLite 3.34+（FTS5 trigram 检索需要；可用 `python -c "import sqlite3;print(sqlite3.sqlite_version)"` 确认）
+- 依赖包见 `requirements.txt`（开发/测试见 `requirements-dev.txt`）
 
 ### 安装
 
 ```bash
 pip install -r requirements.txt
+
+# 开发或需要严格 Schema 校验时（含 jsonschema）
+pip install -r requirements-dev.txt
 ```
+
+> `jieba` 用于中文分词（关键词提取与短词检索降级）。缺失时会自动降级到
+> 正则分词，链路仍可运行，但关键词与检索质量会下降。
 
 ### 首次运行（重要）
 
@@ -124,6 +131,9 @@ python main.py crawl --days 30   # 1. 抓取
 python main.py process --input data/raw/index/all_articles.json  # 2. 处理
 python main.py index --input data/structured/documents.jsonl      # 3. 建索引
 ```
+
+> 路径约定：`--output` 只取**文件名**，数据集固定写入 `data/structured/`。
+> 若处理产出 0 篇文档，`process` 会直接报错退出（而非静默生成空数据集）。
 
 > 示例数据为合成内容，仅用于演示结构；真实文献需按方式 B 抓取，并遵守 `DATA_LICENSE.md` 中的数据使用条款。
 
@@ -219,18 +229,28 @@ API端点（共 8 个，详见 `references/api_reference.md`）：
 main.py                  CLI 统一入口（crawl/process/index/serve/search/recommend/outline/init-example）
 api/server.py            FastAPI 服务（8 个端点，lifespan 初始化，CORS 白名单）
 config/sources.yaml      数据源与分类配置
+pyproject.toml           包元数据、依赖、pytest / ruff 配置
+.gitattributes           行尾归一化（保证 update.sh 在 Linux/macOS 可执行）
 scripts/
   crawler/               抓取（增量/全量/分类/详情）
   parser/                HTML 清洗、文本标准化、元数据提取
   analyzer/              结构分析、主题/关键词提取、模式挖掘
-  dataset/               数据集构建、FTS5 索引、校验
-  service/               检索、结构推荐、大纲生成
+  dataset/               数据集构建、FTS5 索引、校验（含 --strict Schema 校验）
+  service/               检索、结构推荐、大纲生成、类型推断（doc_types.py）
 schemas/                 文档/模式/结构 JSON Schema
 knowledge/patterns/      7 种结构模式定义
 references/              API / 数据流程 / 数据格式文档
-examples/                合成示例数据（开箱验证用）
-tests/                   冒烟测试（pytest）
+examples/                合成示例数据（开箱验证用，随仓库分发）
+tests/                   测试套件（pytest，14 项）
 .github/workflows/       CI 与定时增量更新
 ```
+
+> **未接入 CLI/API 的独立脚本**：`scripts/crawler/fetch_12371.py`、`fetch_qstheory.py`、
+> `fetch_jhsjk_party.py`、`parse_existing_html.py`、`scripts/processor/process_12371.py`、
+> `process_qstheory.py`、`scripts/checker/check_12371.py`、`scripts/analyzer/pattern_miner.py`、
+> `scripts/update_patterns.py` 是面向特定数据源的一次性/实验性脚本，可独立运行但没有被
+> `main.py` 编排。其中 `process_12371.py` / `process_qstheory.py` 产出的 `id` 使用
+> `md5(url)[:16]`，不满足 `document.schema.json` 的 `^people_\d{8}_\d+$` 约束 ——
+> 若要用它们生成正式数据集，需先对齐 ID 生成规则（见 `build_dataset._generate_id`）。
 
 开发、测试与提交规范见 `CONTRIBUTING.md`；版本变更见 `CHANGELOG.md`。

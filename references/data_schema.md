@@ -18,8 +18,23 @@
 | keywords | array | 关键词 |
 | themes | array | 论述主题 |
 | structure | object | 结构分析结果 |
-| content | string | 标准化内容 |
-| content_hash | string | 内容哈希 |
+| content | string | 标准化内容（仅存在于 `.jsonl`；**索引库不存正文**，只存 `content_length`） |
+| content_hash | string | 内容哈希（SHA256） |
+
+### 枚举字段的取值来源
+
+Schema 的 enum 必须与代码实际产出保持一致，否则真 Schema 校验会失败：
+
+| 字段 | 取值来源 | 说明 |
+|------|----------|------|
+| `source` | 详情页识别 → `config/sources.yaml` 的 `default_source` → `DatasetBuilder._resolve_source()` 域名回退 | 含 `12371.cn` / `qstheory.cn` 两个独立数据源；`未知来源` 为最后兜底 |
+| `document_type` | `extract_metadata._extract_doc_type()` | 含 `指示` |
+| `document_subtype` | `extract_metadata._extract_doc_subtype()` | 无法判定时为空字符串，不再产出 enum 外的 `一般` |
+| `structure.sections[].type` | `structure_analyzer._classify_section()` | 含 `main_body` |
+| `themes[].role` | `topic_extractor._determine_theme_role()` 与 `extract_themes()` | 英文值来自 `_determine_theme_role`，`sub_theme` 为高频词候选主题 |
+
+> 校验方式：`python scripts/dataset/validate_dataset.py -i <file> --strict`（需 `jsonschema`，见 `requirements-dev.txt`）。
+> 不带 `--strict` 时只检查必填字段与 URL 前缀，**发现不了 enum / pattern 漂移**。
 
 ## 结构模式
 

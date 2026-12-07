@@ -85,24 +85,13 @@ class DocumentOutlineBuilder:
         }
     
     def _infer_doc_type(self, topic: str) -> str:
-        """根据主题推断文档类型"""
-        type_keywords = {
-            '讲话': ['讲话', '强调', '指出', '提出'],
-            '会议': ['会议', '座谈', '研讨', '部署'],
-            '指示': ['指示', '要求', '强调要'],
-            '考察': ['考察', '调研', '视察', '看望'],
-            '会见': ['会见', '会谈', '会晤', '通话'],
-            '出访': ['出访', '访问', '出席', '参加'],
-            '文章': ['文章', '论述', '阐述'],
-        }
-        
-        for doc_type, keywords in type_keywords.items():
-            for keyword in keywords:
-                if keyword in topic:
-                    return doc_type
-        
-        # 默认返回讲话
-        return '讲话'
+        """根据主题推断文档类型（统一使用 scripts.service.doc_types）
+
+        与 recommend 链路共用同一张关键词表，保证同一输入得到同一类型；
+        仅 fallback 不同：看不出类型时大纲默认用 '讲话'（最通用的公文形态）。
+        """
+        from scripts.service.doc_types import infer_doc_type
+        return infer_doc_type(topic, fallback='讲话')
     
     def _match_pattern(self, topic: str, doc_type: str) -> Dict:
         """匹配结构模式"""

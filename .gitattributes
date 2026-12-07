@@ -1,0 +1,22 @@
+# Normalize line endings so that Windows checkouts do not turn shell scripts into CRLF,
+# which breaks `./update.sh` on Linux/macOS (shebang becomes "#!/bin/bash\r").
+# Previously update.sh was committed with CRLF.
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.bat   text eol=crlf
+*.py    text eol=lf
+*.json  text eol=lf
+*.jsonl text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.md    text eol=lf
+
+# Generated artifacts and binary data are never committed (see .gitignore)
+*.db      binary
+*.sqlite  binary
+*.sqlite3 binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary

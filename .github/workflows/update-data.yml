@@ -28,10 +28,21 @@ jobs:
         env:
           DAYS: ${{ github.event.inputs.days || '7' }}
         run: python update.py --days "$DAYS"
-      - name: Validate collected data (if any)
+      # update.py 只做抓取，产物是 data/raw/new_articles_<timestamp>.json；
+      # 之前这里检查 data/structured/all_documents.jsonl（本任务从不生成该文件），
+      # 导致校验步骤永远跳过。现在先定位实际抓取产物，再跑通 process -> validate。
+      - name: Process and validate collected data
         run: |
-          if [ -f data/structured/all_documents.jsonl ]; then
-            python scripts/dataset/validate_dataset.py -i data/structured/all_documents.jsonl
-          else
-            echo "No data collected; skipping validation."
+          set -euo pipefail
+          RAW="$(ls -t data/raw/new_articles_*.json 2>/dev/null | head -n1 || true)"
+          if [ -z "$RAW" ]; then
+            echo "No incremental crawl output found; skipping (nothing new to validate)."
+            exit 0
           fi
+          echo "Using raw file: $RAW"
+          # process 失败（包括 “产出 0 篇” 的系统性故障）会直接让 CI 报错
+          python -m scripts.dataset.build_dataset --input "$RAW" --output documents.jsonl
+          python scripts/dataset/validate_dataset.py -i data/structured/documents.jsonl \
+            -o data/structured/validation_report.txt
+          echo "--- validation report (head) ---"
+          head -n 20 data/structured/validation_report.txt

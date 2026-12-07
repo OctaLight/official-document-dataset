@@ -25,8 +25,8 @@
     },
     "source": {
       "type": "string",
-      "description": "来源媒体",
-      "enum": ["人民日报", "新华社", "求是"]
+      "description": "来源媒体。前三项为 jhsjk.people.cn 正文中标注的媒体；'人民网' 为未识别出具体媒体时的站点级默认值；'未知来源' 为链接域名也无法识别时的兜底值；末两项为独立数据源（见 DATA_LICENSE.md）",
+      "enum": ["人民日报", "新华社", "求是", "人民网", "未知来源", "12371.cn", "qstheory.cn"]
     },
     "source_url": {
       "type": "string",
@@ -36,12 +36,12 @@
     "document_type": {
       "type": "string",
       "description": "文档类型",
-      "enum": ["讲话", "会议", "活动", "考察", "会见", "出访", "函电", "其他"]
+      "enum": ["讲话", "指示", "会议", "活动", "考察", "会见", "出访", "函电", "其他"]
     },
     "document_subtype": {
       "type": "string",
-      "description": "文档子类型",
-      "enum": ["重要讲话", "重要指示", "一般讲话", "一般指示"]
+      "description": "文档子类型；无法判定子类时置空字符串（不使用 '一般' 等 enum 外的值）",
+      "enum": ["", "重要讲话", "重要指示", "一般讲话", "一般指示"]
     },
     "category": {
       "type": "string",
@@ -89,7 +89,7 @@
             "properties": {
               "type": {
                 "type": "string",
-                "enum": ["opening", "background", "context", "main_judgment", "core_requirement", "explanation", "implementation", "closing", "other"]
+                "enum": ["opening", "background", "context", "main_body", "main_judgment", "core_requirement", "explanation", "implementation", "closing", "other"]
               },
               "summary": {
                 "type": "string"
@@ -125,11 +125,22 @@
           },
           "role": {
             "type": "string",
-            "enum": ["核心目标", "总体要求", "基本原则", "重点任务", "保障措施"]
+            "description": "论述角色。core_goal/general_requirement/basic_principle/key_task/guarantee 为 TopicExtractor._determine_theme_role 的判定结果；sub_theme/related_topic 为 extract_themes 从高频词得到的候选主题；中文值为历史/示例数据兼容值",
+            "enum": [
+              "核心目标", "总体要求", "基本原则", "重点任务", "保障措施",
+              "core_goal", "general_requirement", "basic_principle", "key_task", "guarantee",
+              "sub_theme", "related_topic"
+            ]
           },
           "position": {
             "type": "string",
-            "enum": ["opening", "background", "main_body", "requirements", "closing"]
+            "description": "出现位置；position 未判定时置空字符串",
+            "enum": ["", "opening", "background", "main_body", "requirements", "closing"]
+          },
+          "mentions": {
+            "type": "integer",
+            "description": "关键词提及次数",
+            "minimum": 0
           }
         }
       }
@@ -176,7 +187,8 @@
         },
         "status": {
           "type": "string",
-          "enum": ["raw", "normalized", "structured", "analyzed"]
+          "description": "处理阶段。raw/normalized/structured/analyzed 为 build_dataset 主链路阶段；processed 为其终态；indexed 为 12371/求是 处理器的终态",
+          "enum": ["raw", "normalized", "structured", "analyzed", "processed", "indexed"]
         }
       }
     }
