@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Official Document Intelligence Service",
     description="官方文献结构化分析与检索服务",
-    version="1.2.0",
+    version="1.2.1",
     lifespan=lifespan
 )
 

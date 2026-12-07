@@ -14,25 +14,54 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def find_latest_raw_file(data_dir: Path = Path('data/raw')) -> Path:
+    """定位最新的抓取产物，作为 process / full-pipeline 的统一输入来源。
+
+    UpdateCrawler.update() 实际写入 data/raw/new_articles_<时间戳>.json；
+    旧版脚本与全量抓取可能写 data/raw/index/all_articles.json。
+    优先取最新的 new_articles_*.json，缺失时回退到旧路径以保持兼容。
+    """
+    data_dir = Path(data_dir)
+    candidates = sorted(
+        data_dir.glob('new_articles_*.json'),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    if candidates:
+        return candidates[0]
+
+    for legacy in (
+        data_dir / 'index' / 'all_articles.json',
+        data_dir / 'all_articles.json',
+    ):
+        if legacy.exists():
+            return legacy
+
+    raise FileNotFoundError(
+        f"未找到抓取产物：{data_dir / 'new_articles_*.json'}。"
+        f"请先运行 python main.py crawl --days N，或执行 full-pipeline。"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Official Document Intelligence Dataset - 官方文献结构化分析系统',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 示例:
-  # 抓取近30天数据
+  # 抓取近30天数据（产物写入 data/raw/new_articles_<时间戳>.json）
   python main.py crawl --days 30
-  
-  # 处理数据
-  python main.py process --input data/raw/index/all_articles.json
-  
+
+  # 处理数据（省略 --input 时自动定位最新的抓取产物）
+  python main.py process
+
   # 构建索引
   python main.py index --input data/structured/documents.jsonl
-  
+
   # 启动服务
   python main.py serve --port 8000
-  
-  # 执行完整流程
+
+  # 执行完整流程（抓取 → 处理 → 索引，一步到位）
   python main.py full-pipeline --days 365
         """
     )
@@ -46,11 +75,12 @@ def main():
                               default=['latest', 'domestic', 'international'],
                               help='要抓取的分类')
     crawl_parser.add_argument('--output', '-o', default='data/raw/index/all_articles.json',
-                              help='输出文件')
+                              help='兼容旧脚本的参数；实际产物固定为 data/raw/new_articles_<时间戳>.json')
     
     # process 命令
     process_parser = subparsers.add_parser('process', help='处理数据')
-    process_parser.add_argument('--input', '-i', required=True, help='输入文件')
+    process_parser.add_argument('--input', '-i', default=None,
+                                help='输入文件；省略时自动定位 data/raw/new_articles_<时间戳>.json 中最新的一个')
     process_parser.add_argument('--output', '-o', default='data/structured/documents.jsonl',
                                 help='输出文件')
     
@@ -128,9 +158,14 @@ def main():
         config = CrawlerConfig()
         crawler = UpdateCrawler(config, Path('data/raw'))
         new_articles = crawler.update(args.days)
-        # --output 参数：提示实际落盘位置（爬虫基类写入 data/raw/index/）
-        if args.output != 'data/raw/index/all_articles.json':
-            logger.info(f"注意：抓取结果实际写入 data/raw/index/，指定路径 {args.output} 仅供参考")
+        # --output 为兼容旧脚本保留；实际落盘位置由 UpdateCrawler 决定，
+        # 统一为 data/raw/new_articles_<时间戳>.json。
+        if Path(args.output).name != 'all_articles.json':
+            logger.warning(
+                "--output 仅作兼容保留，抓取结果实际写入 "
+                "data/raw/new_articles_<时间戳>.json；后续处理请用 "
+                "python main.py process --input <该文件或省略以自动定位最新产物>"
+            )
         logger.info(f"抓取完成，新增 {len(new_articles)} 篇文章")
         
     elif args.command == 'process':
@@ -141,8 +176,11 @@ def main():
         output_dir = Path('data/structured')
         
         builder = DatasetBuilder(raw_data_dir, output_dir)
+        # --input 省略时自动定位最新抓取产物（与 full-pipeline 共用同一逻辑）
+        raw_input = Path(args.input) if args.input else find_latest_raw_file(raw_data_dir)
+        logger.info(f"输入原始数据: {raw_input}")
         # --output 仅取文件名：数据集固定写入 data/structured/（见 build_dataset.run_full_pipeline）
-        builder.run_full_pipeline(Path(args.input), args.output)
+        builder.run_full_pipeline(raw_input, args.output)
         logger.info(f"数据处理完成: {output_dir / Path(args.output).name}")
         
     elif args.command == 'index':
@@ -233,9 +271,14 @@ def main():
         output_dir = Path('data/structured')
         
         builder = DatasetBuilder(raw_data_dir, output_dir)
+        # 关键修复：crawl 实际写入 data/raw/new_articles_<时间戳>.json，
+        # 此前硬编码 data/raw/index/all_articles.json（该路径从不生成）导致
+        # full-pipeline 必然 FileNotFoundError。统一由 find_latest_raw_file 定位。
+        raw_input = find_latest_raw_file(raw_data_dir)
+        logger.info(f"使用抓取产物: {raw_input}")
         # 传入文件名（而非路径）：数据集由 DatasetBuilder 统一写入 output_dir
         processed_docs, stats = builder.run_full_pipeline(
-            Path('data/raw/index/all_articles.json'),
+            raw_input,
             'documents.jsonl'
         )
         logger.info(f"处理完成，共 {len(processed_docs)} 篇文档")

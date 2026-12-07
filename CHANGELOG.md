@@ -2,6 +2,17 @@
 
 本文件记录仓库的重要变更，格式参考 Keep a Changelog。
 
+## [1.2.1] - 2026-12-07
+
+### 修复（遗留路径漂移）
+- **`full-pipeline` 仍必然 `FileNotFoundError`**：1.2.0 只修了 `update-data.yml` 中的产物定位，`main.py` 的 `full-pipeline` 却仍硬编码 `data/raw/index/all_articles.json`（`crawl` 从不生成该路径），README 方式 B 与 CLI 帮助示例也指向同一错误路径。新增 `find_latest_raw_file()` 统一定位 `data/raw/new_articles_<时间戳>.json`，并兼容旧 `all_articles.json` 作为回退
+- `process --input` 改为可选：省略时自动定位最新抓取产物，避免用户必须手抄时间戳文件名
+- README / SKILL.md / CLI help 的路径描述与实际产物对齐；`crawl --output` 明确标注为兼容保留参数
+
+### 验证
+- 新增 `test_find_latest_raw_file_prefers_new_articles` 回归测试（15 项测试全部通过）
+- strict 校验 5/5 合规；端到端 `raw → build_dataset → strict validate` 实测 2/2 合规
+
 ## [1.2.0] - 2026-12-07
 
 ### 修复（阻断级）

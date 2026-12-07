@@ -282,3 +282,36 @@ def test_api_related_returns_404_for_unknown_doc(tmp_path):
 
     with TestClient(app) as client:
         assert client.get('/api/documents/does_not_exist/related').status_code == 404
+
+
+def test_find_latest_raw_file_prefers_new_articles(tmp_path):
+    """回归：crawl 产物是 new_articles_<时间戳>.json，不是 all_articles.json。
+
+    full-pipeline 曾硬编码 data/raw/index/all_articles.json（从不生成），
+    导致完整流程必然 FileNotFoundError。统一由 find_latest_raw_file 定位。
+    """
+    import sys
+    sys.path.insert(0, str(ROOT))
+    from main import find_latest_raw_file
+
+    raw = tmp_path / 'raw'
+    index = raw / 'index'
+    index.mkdir(parents=True)
+    # 旧路径文件存在，但新产物应优先
+    (index / 'all_articles.json').write_text('{"articles": []}', encoding='utf-8')
+    old = raw / 'new_articles_20260101_000000.json'
+    new = raw / 'new_articles_20261207_120000.json'
+    old.write_text('{"articles": [{"doc_id": "1"}]}', encoding='utf-8')
+    new.write_text('{"articles": [{"doc_id": "2"}]}', encoding='utf-8')
+
+    assert find_latest_raw_file(raw) == new
+
+    # 无新产物时回退旧路径
+    old.unlink()
+    new.unlink()
+    assert find_latest_raw_file(raw) == index / 'all_articles.json'
+
+    # 都没有时明确报错，而不是静默使用错误路径
+    (index / 'all_articles.json').unlink()
+    with pytest.raises(FileNotFoundError):
+        find_latest_raw_file(raw)

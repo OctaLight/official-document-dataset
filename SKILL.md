@@ -40,7 +40,13 @@ python update.py --days 30          # 近30天
 # 全量抓取
 python update.py --full
 python update.py --full --details   # 含文章正文
+
+# 抓取后处理并建索引（一步到位，产物路径由程序自动定位）
+python main.py full-pipeline --days 30
+# 或分步：python main.py process（自动取最新 new_articles_*.json）→ python main.py index --input data/structured/documents.jsonl
 ```
+
+> 抓取产物固定为 `data/raw/new_articles_<时间戳>.json`；`process` 省略 `--input` 时自动定位最新一个。旧参数 `--output data/raw/index/all_articles.json` 仅为兼容保留，不作为实际产物路径。
 
 ### 2. CLI 检索
 

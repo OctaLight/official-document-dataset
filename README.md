@@ -126,14 +126,16 @@ python main.py search --keywords "人工智能"   # 立即可以检索
 **方式 B：抓取真实公开文献（需联网，耗时较长）**
 
 ```bash
-python scripts/init_db.py        # 初始化空索引库
-python main.py crawl --days 30   # 1. 抓取
-python main.py process --input data/raw/index/all_articles.json  # 2. 处理
-python main.py index --input data/structured/documents.jsonl      # 3. 建索引
+python main.py full-pipeline --days 30   # 推荐：抓取 → 处理 → 索引一步到位
+
+# 或分步执行：
+python scripts/init_db.py        # 1. 初始化空索引库
+python main.py crawl --days 30   # 2. 抓取 → data/raw/new_articles_<时间戳>.json
+python main.py process           # 3. 处理（省略 --input 自动定位最新抓取产物）
+python main.py index --input data/structured/documents.jsonl  # 4. 建索引
 ```
 
-> 路径约定：`--output` 只取**文件名**，数据集固定写入 `data/structured/`。
-> 若处理产出 0 篇文档，`process` 会直接报错退出（而非静默生成空数据集）。
+> 路径约定：抓取产物固定为 `data/raw/new_articles_<时间戳>.json`；`process` 省略 `--input` 时自动取最新一个，`--output` 只取文件名、数据集固定写入 `data/structured/`。若处理产出 0 篇文档，`process` 会直接报错退出（而非静默生成空数据集）。
 
 > 示例数据为合成内容，仅用于演示结构；真实文献需按方式 B 抓取，并遵守 `DATA_LICENSE.md` 中的数据使用条款。
 
