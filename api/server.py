@@ -6,39 +6,72 @@ FastAPI服务
 
 import sys
 import os
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 # 添加项目根目录到Python路径
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime
-import json
 
 from scripts.service.search import DocumentSearchService, StructureRecommendationService
+
+logger = logging.getLogger(__name__)
+
+# 全局服务实例
+search_service: Optional[DocumentSearchService] = None
+recommend_service: Optional[StructureRecommendationService] = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """启动时初始化服务，关闭时释放资源（替代已弃用的 on_event）"""
+    global search_service, recommend_service
+    # 允许通过 ODDS_TEST_DB 覆盖数据库路径（便于测试隔离）
+    db_path = Path(os.getenv("ODDS_TEST_DB", str(BASE_DIR / "data" / "indexes" / "document_index.db")))
+    patterns_dir = BASE_DIR / "knowledge" / "patterns"
+
+    # 即便数据库尚不存在也创建服务实例，使其优雅返回空结果而非整体 503
+    search_service = DocumentSearchService(db_path)
+    if not db_path.exists():
+        logger.warning("Database not found at %s - run 'python main.py init-example' or crawl to populate", db_path)
+
+    if patterns_dir.exists():
+        recommend_service = StructureRecommendationService(patterns_dir)
+    else:
+        logger.warning("Patterns directory not found at %s", patterns_dir)
+
+    yield
+    # 关闭钩子里无需显式动作：检索服务每次调用使用独立连接
+    search_service = None
+    recommend_service = None
+
 
 app = FastAPI(
     title="Official Document Intelligence Service",
     description="官方文献结构化分析与检索服务",
-    version="1.0.0"
+    version="1.1.0",
+    lifespan=lifespan
 )
 
-# CORS中间件
+# CORS：默认仅允许本地来源；可通过环境变量 ODDS_CORS_ORIGINS 覆盖（逗号分隔）
+# 注意：allow_origins=["*"] 与 allow_credentials=True 不合法，故不再使用通配符
+_cors_origins = [o.strip() for o in os.getenv(
+    "ODDS_CORS_ORIGINS", "http://localhost,http://127.0.0.1"
+).split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
-
-# 全局服务实例
-search_service = None
-recommend_service = None
 
 
 class SearchRequest(BaseModel):
@@ -71,38 +104,20 @@ class StructureRecommendResponse(BaseModel):
     timestamp: str
 
 
-@app.on_event("startup")
-async def startup_event():
-    """启动时初始化服务"""
-    global search_service, recommend_service
-    
-    # 使用绝对路径，确保从任何目录启动都能正确找到文件
-    db_path = BASE_DIR / "data" / "indexes" / "document_index.db"
-    patterns_dir = BASE_DIR / "knowledge" / "patterns"
-    
-    if db_path.exists():
-        search_service = DocumentSearchService(db_path)
-    else:
-        print(f"Warning: Database not found at {db_path}")
-    
-    if patterns_dir.exists():
-        recommend_service = StructureRecommendationService(patterns_dir)
-    else:
-        print(f"Warning: Patterns directory not found at {patterns_dir}")
-
-
 @app.get("/")
 async def root():
     """根路径"""
     return {
         "service": "Official Document Intelligence Service",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "endpoints": {
             "search": "/api/search",
             "document": "/api/documents/{doc_id}",
             "related": "/api/documents/{doc_id}/related",
             "recommend_structure": "/api/recommend/structure",
-            "statistics": "/api/statistics"
+            "statistics": "/api/statistics",
+            "themes": "/api/themes/{theme}",
+            "generate_outline": "/api/generate/outline"
         }
     }
 

@@ -19,6 +19,11 @@ scripts/crawler/data/
 # JSONL dataset (large files)
 *.jsonl
 
+# Test & tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
+
 # OS and editor
 .DS_Store
 Thumbs.db

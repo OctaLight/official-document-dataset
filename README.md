@@ -105,6 +105,28 @@ AI Agent 再基于这些结构与资料生成最终正文。
 pip install -r requirements.txt
 ```
 
+### 首次运行（重要）
+
+本仓库**不包含数据文件**（`data/` 及 `*.jsonl`、`.db` 均被 `.gitignore` 排除）。新克隆后直接运行 `search` / `serve` 会因数据库不存在而失败。请先按以下任一方式准备数据：
+
+**方式 A：使用内置示例数据（最快，无需联网）**
+
+```bash
+python main.py init-example      # 载入 examples/ 下的合成示例并构建索引
+python main.py search --keywords "人工智能"   # 立即可以检索
+```
+
+**方式 B：抓取真实公开文献（需联网，耗时较长）**
+
+```bash
+python scripts/init_db.py        # 初始化空索引库
+python main.py crawl --days 30   # 1. 抓取
+python main.py process --input data/raw/index/all_articles.json  # 2. 处理
+python main.py index --input data/structured/documents.jsonl      # 3. 建索引
+```
+
+> 示例数据为合成内容，仅用于演示结构；真实文献需按方式 B 抓取，并遵守 `DATA_LICENSE.md` 中的数据使用条款。
+
 ### 数据更新
 
 项目提供了便捷的数据更新脚本，支持增量更新和全量抓取两种模式：
@@ -171,11 +193,44 @@ python main.py outline --topic "人工智能产业高质量发展" --output outl
 python main.py serve --port 8000
 ```
 
-API端点：
+API端点（共 8 个，详见 `references/api_reference.md`）：
 - `GET /` - 服务信息
 - `POST /api/search` - 结构化检索
 - `GET /api/documents/{doc_id}` - 获取文档详情
 - `GET /api/documents/{doc_id}/related` - 获取相关文档
 - `POST /api/recommend/structure` - 推荐文档结构
 - `GET /api/statistics` - 统计数据
+- `GET /api/themes/{theme}` - 按主题检索
 - `POST /api/generate/outline` - 生成文档大纲
+
+---
+
+## 许可与数据来源
+
+- **代码**：MIT License（见 `LICENSE`）。
+- **数据**：抓取自人民网、共产党员网、求是网等公开来源，版权归原权利人所有。数据不随仓库分发，仅供研究与非商业使用；使用条款见 `DATA_LICENSE.md`。
+- 结构模式由公开文献样本分析得出，用于辅助文档组织，不代表任何官方写作标准。
+
+---
+
+## 项目结构
+
+```
+main.py                  CLI 统一入口（crawl/process/index/serve/search/recommend/outline/init-example）
+api/server.py            FastAPI 服务（8 个端点，lifespan 初始化，CORS 白名单）
+config/sources.yaml      数据源与分类配置
+scripts/
+  crawler/               抓取（增量/全量/分类/详情）
+  parser/                HTML 清洗、文本标准化、元数据提取
+  analyzer/              结构分析、主题/关键词提取、模式挖掘
+  dataset/               数据集构建、FTS5 索引、校验
+  service/               检索、结构推荐、大纲生成
+schemas/                 文档/模式/结构 JSON Schema
+knowledge/patterns/      7 种结构模式定义
+references/              API / 数据流程 / 数据格式文档
+examples/                合成示例数据（开箱验证用）
+tests/                   冒烟测试（pytest）
+.github/workflows/       CI 与定时增量更新
+```
+
+开发、测试与提交规范见 `CONTRIBUTING.md`；版本变更见 `CHANGELOG.md`。

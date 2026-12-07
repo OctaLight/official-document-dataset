@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=7.4,<9.0
+httpx>=0.24,<1.0
+# jsonschema 为可选：DatasetValidator 已内置轻量校验，无需此依赖即可验证核心字段

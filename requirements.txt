@@ -4,4 +4,5 @@ PyYAML>=6.0,<7.0
 fastapi>=0.104.0,<1.0
 uvicorn>=0.24.0,<1.0
 pydantic>=2.5.0,<3.0
-python-dotenv>=1.0.0,<2.0
+# 注：python-dotenv 已移除（代码中未使用）。
+# schema 校验为可选依赖，见 requirements-dev.txt 中的 jsonschema。

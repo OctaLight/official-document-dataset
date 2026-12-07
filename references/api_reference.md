@@ -3,8 +3,10 @@
 ## 基础信息
 
 - 服务地址: http://localhost:8000
-- 数据源: SQLite + JSONL
+- 数据源: SQLite（FTS5 + trigram 全文索引）
 - 文档数量: 以运行时统计接口 `GET /api/statistics` 返回为准
+- 无数据时：检索接口返回空结果集（`total=0`），不会报错；先运行 `python main.py init-example` 或按 README 抓取真实数据
+- CORS：默认仅允许本地来源；用环境变量 `ODDS_CORS_ORIGINS`（逗号分隔）配置白名单
 
 ## API端点
 
@@ -30,7 +32,7 @@ POST /api/search
   "doc_type": "讲话",
   "domain": "经济",
   "date_start": "2025-01-01",
-  "date_end": "2026-12-31",
+  "date_end": "2025-12-31",
   "limit": 20,
   "offset": 0
 }

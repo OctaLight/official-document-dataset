@@ -119,21 +119,29 @@ class DatasetBuilder:
         return processed_documents
     
     def _generate_id(self, doc: Dict) -> str:
-        """生成文档ID，始终满足 Schema pattern: ^people_\\d{8}_\\d+$"""
-        doc_id = doc.get('doc_id', '')
-        date = doc.get('publish_date', '')
-        digest = hashlib.md5(json.dumps(doc, ensure_ascii=False).encode()).hexdigest()
+        """生成文档ID，满足 Schema pattern: ^people_\\d{8}_\\d+$。
 
-        # 日期：优先用发布日，缺失/非法时由内容哈希确定性推导（保证恰好 8 位数字）
-        date_str = ''.join(c for c in date if c.isdigit())
+        修复说明（v2）：
+        - ID 用定长 16 位十六进制转十进制的截短值，避免超长数字串。
+        - 日期缺失时优先用采集日 (extracted_at)，而非内容哈希伪造的随机日期，
+          以免把无发布日期的文档错误归入某个月份、污染 by_date 统计。
+        """
+        digest = hashlib.md5(json.dumps(doc, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+        # 日期段：发布日 -> 采集日 -> 处理当天（真实日期，非随机哈希）
+        date = doc.get('publish_date', '') or doc.get('extracted_at', '')
+        date_str = ''.join(c for c in str(date)[:10] if c.isdigit())
         if len(date_str) != 8:
-            date_str = f"{int(digest[:8], 16) % 100000000:08d}"
+            date_str = datetime.now().strftime('%Y%m%d')
 
-        # ID：必须为纯数字串；缺失或含非数字字符时由哈希确定性推导
-        if not doc_id or not doc_id.isdigit():
-            doc_id = str(int(digest, 16))
+        # 数字段：原始 doc_id 为纯数字则沿用，否则用哈希确定性生成定长 ID
+        raw_id = str(doc.get('doc_id', ''))
+        if raw_id.isdigit():
+            numeric_id = raw_id
+        else:
+            numeric_id = str(int(digest[:16], 16) % 10**12)
 
-        return f"people_{date_str}_{doc_id}"
+        return f"people_{date_str}_{numeric_id}"
     
     def save_dataset(self, documents: List[Dict], filename: str = 'documents.jsonl'):
         """保存数据集为JSONL格式"""
@@ -219,7 +227,19 @@ class DatasetBuilder:
         
         # 构建数据集
         processed_documents = self.build_dataset(raw_documents)
-        
+
+        # v2: 将 schema/一致性校验接入主流程（验证器始终可用，无第三方依赖）
+        try:
+            from scripts.dataset.validate_dataset import DatasetValidator
+            validation = DatasetValidator().validate(processed_documents)
+            if validation['invalid']:
+                logger.warning(f"Dataset validation: {validation['invalid']} invalid of "
+                               f"{validation['total']} (see validation report)")
+            else:
+                logger.info(f"Dataset validation passed: {validation['valid']}/{validation['total']} valid")
+        except Exception as e:
+            logger.warning(f"Dataset validation skipped: {e}")
+
         # 保存数据集到指定路径
         output_path = Path(output_file)
         output_path.parent.mkdir(parents=True, exist_ok=True)

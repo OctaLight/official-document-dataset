@@ -1,38 +1,61 @@
 #!/usr/bin/env python3
 """
 检索服务
-提供结构化检索能力
+提供结构化检索能力。
+
+v2 修复：
+- 关键词检索改走 FTS5（trigram），短词/异常降级 LIKE，不再全表扫描。
+- 每次调用使用独立连接并 try/finally 关闭，消除全局单例 conn 的并发竞态与泄漏。
 """
 
 import json
 import logging
-from pathlib import Path
-from datetime import datetime, timedelta
-from typing import List, Dict, Any, Optional
 import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from datetime import datetime
+from typing import List, Dict, Any, Optional
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _fts_phrase(keyword: str) -> str:
+    """转义为 FTS5 短语查询"""
+    return '"' + keyword.replace('"', '""') + '"'
+
+
 class DocumentSearchService:
-    """文档检索服务"""
-    
+    """文档检索服务（无状态，每次调用独立连接，线程/协程安全）"""
+
     def __init__(self, db_path: Path):
-        self.db_path = db_path
-        self.conn = None
-    
-    def connect(self):
-        """连接数据库"""
-        self.conn = sqlite3.connect(self.db_path)
-        self.conn.row_factory = sqlite3.Row
-    
-    def close(self):
-        """关闭连接"""
-        if self.conn:
-            self.conn.close()
-    
-    def search(self, 
+        self.db_path = Path(db_path)
+
+    @contextmanager
+    def _connect(self):
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def _table_exists(self, conn, name: str) -> bool:
+        try:
+            conn.execute(f"SELECT 1 FROM {name} LIMIT 1")
+            return True
+        except sqlite3.OperationalError:
+            return False
+
+    def _empty_result(self, query: Dict[str, Any]) -> Dict[str, Any]:
+        """数据库不存在时的统一空结果，避免 API 抛 500"""
+        return {
+            'query': query,
+            'result': {'total': 0, 'count': 0, 'documents': []},
+            'timestamp': datetime.now().isoformat()
+        }
+
+    def search(self,
                keywords: str = '',
                category: str = None,
                doc_type: str = None,
@@ -41,255 +64,195 @@ class DocumentSearchService:
                date_end: str = None,
                limit: int = 20,
                offset: int = 0) -> Dict[str, Any]:
-        """
-        结构化检索
-        
-        支持：
-        - 关键词搜索（标题/内容）
-        - 分类筛选
-        - 类型筛选
-        - 领域筛选
-        - 日期范围筛选
-        """
-        self.connect()
-        cursor = self.conn.cursor()
-        
-        # 构建查询条件
-        conditions = []
-        params = []
-        
-        # 关键词搜索
+        """结构化检索：多条件组合 + FTS5 全文匹配"""
+        if not self.db_path.exists():
+            return self._empty_result({
+                'keywords': keywords, 'category': category, 'doc_type': doc_type,
+                'domain': domain, 'date_start': date_start, 'date_end': date_end,
+                'limit': limit, 'offset': offset
+            })
+
+        where: List[str] = []
+        params: List[Any] = []
+        joins = ""
+
         if keywords:
-            conditions.append('''
-                EXISTS (
-                    SELECT 1 FROM fulltext_index fti 
-                    WHERE fti.doc_id = d.id AND fti.word LIKE ?
-                )
-            ''')
-            params.append(f'%{keywords}%')
-        
-        # 分类筛选
+            if len(keywords) >= 3 and self._fts_available():
+                joins = "JOIN documents_fts f ON f.id = d.id"
+                where.append("documents_fts MATCH ?")
+                params.append(_fts_phrase(keywords))
+            else:
+                # 短词或 FTS 不可用：降级 LIKE（标题/关键词/legacy 词条）
+                where.append('''(d.title LIKE ? OR d.id IN (
+                    SELECT doc_id FROM fulltext_index WHERE word LIKE ?))''')
+                params.extend([f'%{keywords}%', f'%{keywords}%'])
+
         if category:
-            conditions.append('d.category = ?')
-            params.append(category)
-        
-        # 类型筛选
+            where.append('d.category = ?'); params.append(category)
         if doc_type:
-            conditions.append('d.document_type = ?')
-            params.append(doc_type)
-        
-        # 领域筛选
+            where.append('d.document_type = ?'); params.append(doc_type)
         if domain:
-            conditions.append('d.domains LIKE ?')
-            params.append(f'%{domain}%')
-        
-        # 日期范围筛选
+            where.append('d.domains LIKE ?'); params.append(f'%{domain}%')
         if date_start:
-            conditions.append('d.date >= ?')
-            params.append(date_start)
-        
+            where.append('d.date >= ?'); params.append(date_start)
         if date_end:
-            conditions.append('d.date <= ?')
-            params.append(date_end)
-        
-        # 构建WHERE子句
-        where_clause = ''
-        if conditions:
-            where_clause = 'WHERE ' + ' AND '.join(conditions)
-        
-        # 执行查询
-        query = f'''
-            SELECT d.*, 
-                   json_array_length(json(d.keywords)) as keyword_count,
-                   json_array_length(json(d.subjects)) as subject_count
-            FROM documents d
-            {where_clause}
-            ORDER BY d.date DESC
-            LIMIT ? OFFSET ?
-        '''
-        params.extend([limit, offset])
-        
-        cursor.execute(query, params)
-        documents = [dict(row) for row in cursor.fetchall()]
-        
-        # 获取总数
-        count_query = f'''
-            SELECT COUNT(*) as total FROM documents d {where_clause}
-        '''
-        cursor.execute(count_query, params[:-2])
-        total = cursor.fetchone()['total']
-        
-        self.close()
-        
+            where.append('d.date <= ?'); params.append(date_end)
+
+        where_clause = ('WHERE ' + ' AND '.join(where)) if where else ''
+        limit = max(0, min(int(limit), 100))   # 防止超大 limit 拖垮服务
+        offset = max(0, int(offset))
+
+        with self._connect() as conn:
+            try:
+                rows = conn.execute(f'''
+                    SELECT d.* FROM documents d {joins}
+                    {where_clause}
+                    ORDER BY d.date DESC LIMIT ? OFFSET ?
+                ''', params + [limit, offset]).fetchall()
+                documents = [dict(r) for r in rows]
+
+                total = conn.execute(f'''
+                    SELECT COUNT(*) FROM documents d {joins} {where_clause}
+                ''', params).fetchone()[0]
+            except sqlite3.OperationalError as e:
+                logger.warning(f"Search query failed ({e}); degraded to metadata-only scan")
+                rows = conn.execute('''
+                    SELECT * FROM documents ORDER BY date DESC LIMIT ? OFFSET ?
+                ''', [limit, offset]).fetchall()
+                documents = [dict(r) for r in rows]
+                total = conn.execute('SELECT COUNT(*) FROM documents').fetchone()[0]
+
         return {
             'query': {
-                'keywords': keywords,
-                'category': category,
-                'doc_type': doc_type,
-                'domain': domain,
-                'date_start': date_start,
-                'date_end': date_end,
-                'limit': limit,
-                'offset': offset
+                'keywords': keywords, 'category': category, 'doc_type': doc_type,
+                'domain': domain, 'date_start': date_start, 'date_end': date_end,
+                'limit': limit, 'offset': offset
             },
-            'result': {
-                'total': total,
-                'count': len(documents),
-                'documents': documents
-            },
+            'result': {'total': total, 'count': len(documents), 'documents': documents},
             'timestamp': datetime.now().isoformat()
         }
-    
+
+    def _fts_available(self) -> bool:
+        if not self.db_path.exists():
+            return False
+        try:
+            with self._connect() as conn:
+                return self._table_exists(conn, 'documents_fts')
+        except sqlite3.Error:
+            return False
+
     def search_by_theme(self, theme: str, limit: int = 20) -> Dict[str, Any]:
-        """按主题搜索"""
-        self.connect()
-        cursor = self.conn.cursor()
-        
-        cursor.execute('''
-            SELECT DISTINCT d.* 
-            FROM documents d
-            JOIN theme_index ti ON d.id = ti.doc_id
-            WHERE ti.theme_name LIKE ?
-            ORDER BY d.date DESC
-            LIMIT ?
-        ''', (f'%{theme}%', limit))
-        
-        documents = [dict(row) for row in cursor.fetchall()]
-        
-        self.close()
-        
+        limit = max(0, min(int(limit), 100))
+        if not self.db_path.exists():
+            return {'query': {'theme': theme}, 'result': {'total': 0, 'documents': []},
+                    'timestamp': datetime.now().isoformat()}
+        with self._connect() as conn:
+            rows = conn.execute('''
+                SELECT DISTINCT d.* FROM documents d
+                JOIN theme_index ti ON d.id = ti.doc_id
+                WHERE ti.theme_name LIKE ? ORDER BY d.date DESC LIMIT ?
+            ''', (f'%{theme}%', limit)).fetchall()
+            documents = [dict(r) for r in rows]
         return {
             'query': {'theme': theme},
-            'result': {
-                'total': len(documents),
-                'documents': documents
-            },
+            'result': {'total': len(documents), 'documents': documents},
             'timestamp': datetime.now().isoformat()
         }
-    
+
     def get_related_documents(self, doc_id: str, limit: int = 10) -> Dict[str, Any]:
-        """获取相关文档"""
-        self.connect()
-        cursor = self.conn.cursor()
-        
-        # 获取当前文档信息
-        cursor.execute('SELECT * FROM documents WHERE id = ?', (doc_id,))
-        current_doc = cursor.fetchone()
-        
-        if not current_doc:
-            self.close()
+        limit = max(0, min(int(limit), 50))
+        if not self.db_path.exists():
             return {'error': 'Document not found'}
-        
-        current_doc = dict(current_doc)
-        
-        # 基于关键词搜索相关文档
-        related_keywords = json.loads(current_doc.get('keywords', '[]'))[:5]
-        
-        if not related_keywords:
-            self.close()
-            return {
-                'current_doc': current_doc,
-                'related_documents': [],
-                'related_by': 'none'
-            }
-        
-        # 搜索包含相同关键词的文档
-        placeholders = ','.join(['?' for _ in related_keywords])
-        cursor.execute(f'''
-            SELECT d.*, COUNT(*) as match_count
-            FROM documents d
-            JOIN fulltext_index fti ON d.id = fti.doc_id
-            WHERE fti.word IN ({placeholders})
-            AND d.id != ?
-            GROUP BY d.id
-            ORDER BY match_count DESC, d.date DESC
-            LIMIT ?
-        ''', related_keywords + [doc_id, limit])
-        
-        related_docs = [dict(row) for row in cursor.fetchall()]
-        
-        self.close()
-        
+        with self._connect() as conn:
+            row = conn.execute('SELECT * FROM documents WHERE id = ?', (doc_id,)).fetchone()
+            if not row:
+                return {'error': 'Document not found'}
+            current = dict(row)
+
+            keywords = json.loads(current.get('keywords', '[]') or '[]')[:5]
+            if not keywords:
+                return {'current_doc': current, 'related_documents': [], 'related_by': 'none'}
+
+            # 基于关键词的相关文档：FTS5 批量 OR 匹配，降级 legacy 词条表
+            try:
+                if len(keywords[0]) >= 3 and self._table_exists(conn, 'documents_fts'):
+                    expr = ' OR '.join([_fts_phrase(k) for k in keywords])
+                    rows = conn.execute('''
+                        SELECT d.*, 1 AS match_count FROM documents d
+                        JOIN documents_fts f ON f.id = d.id
+                        WHERE documents_fts MATCH ? AND d.id != ?
+                        ORDER BY d.date DESC LIMIT ?
+                    ''', (expr, doc_id, limit)).fetchall()
+                    related_by = 'fts5'
+                else:
+                    placeholders = ','.join(['?' for _ in keywords])
+                    rows = conn.execute(f'''
+                        SELECT d.*, COUNT(*) AS match_count FROM documents d
+                        JOIN fulltext_index fti ON d.id = fti.doc_id
+                        WHERE fti.word IN ({placeholders}) AND d.id != ?
+                        GROUP BY d.id ORDER BY match_count DESC, d.date DESC LIMIT ?
+                    ''', keywords + [doc_id, limit]).fetchall()
+                    related_by = 'keywords'
+            except sqlite3.OperationalError as e:
+                logger.warning(f"Related-doc query failed: {e}")
+                rows = []
+                related_by = 'none'
+
         return {
-            'current_doc': current_doc,
-            'related_documents': related_docs,
-            'related_by': 'keywords'
+            'current_doc': current,
+            'related_documents': [dict(r) for r in rows],
+            'related_by': related_by
         }
-    
+
     def get_document(self, doc_id: str) -> Optional[Dict]:
-        """获取单篇文档"""
-        self.connect()
-        cursor = self.conn.cursor()
-        
-        cursor.execute('SELECT * FROM documents WHERE id = ?', (doc_id,))
-        result = cursor.fetchone()
-        
-        self.close()
-        
-        return dict(result) if result else None
-    
+        if not self.db_path.exists():
+            return None
+        with self._connect() as conn:
+            row = conn.execute('SELECT * FROM documents WHERE id = ?', (doc_id,)).fetchone()
+            return dict(row) if row else None
+
     def get_statistics(self) -> Dict:
-        """获取统计数据"""
-        self.connect()
-        cursor = self.conn.cursor()
-        
-        stats = {}
-        
-        # 总文档数
-        cursor.execute('SELECT COUNT(*) as count FROM documents')
-        stats['total_documents'] = cursor.fetchone()['count']
-        
-        # 按分类统计
-        cursor.execute('SELECT category, COUNT(*) as count FROM documents GROUP BY category')
-        stats['by_category'] = {row['category']: row['count'] for row in cursor.fetchall()}
-        
-        # 按类型统计
-        cursor.execute('SELECT document_type, COUNT(*) as count FROM documents GROUP BY document_type')
-        stats['by_type'] = {row['document_type']: row['count'] for row in cursor.fetchall()}
-        
-        # 按日期统计
-        cursor.execute('SELECT SUBSTR(date, 1, 7) as year_month, COUNT(*) as count FROM documents GROUP BY year_month ORDER BY year_month DESC')
-        stats['by_date'] = {row['year_month']: row['count'] for row in cursor.fetchall()}
-        
-        self.close()
-        
+        empty = {'total_documents': 0, 'by_category': {}, 'by_type': {}, 'by_date': {}}
+        if not self.db_path.exists():
+            return empty
+        with self._connect() as conn:
+            stats = {
+                'total_documents': conn.execute('SELECT COUNT(*) FROM documents').fetchone()[0],
+                'by_category': {}, 'by_type': {}, 'by_date': {}
+            }
+            for key, col in [('by_category', 'category'), ('by_type', 'document_type')]:
+                stats[key] = {r[0]: r[1] for r in conn.execute(
+                    f'SELECT {col}, COUNT(*) FROM documents GROUP BY {col}').fetchall()}
+            stats['by_date'] = {r[0]: r[1] for r in conn.execute(
+                'SELECT SUBSTR(date,1,7), COUNT(*) FROM documents GROUP BY 1 ORDER BY 1 DESC').fetchall()}
         return stats
 
 
 class StructureRecommendationService:
     """结构推荐服务"""
-    
+
     def __init__(self, patterns_dir: Path):
         self.patterns_dir = patterns_dir
         self.patterns = self._load_patterns()
-    
+
     def _load_patterns(self) -> Dict:
         """加载结构模式 - 从目录读取所有JSON文件"""
         patterns = {}
-        
         if not self.patterns_dir.exists():
             logger.warning(f"Patterns directory not found: {self.patterns_dir}")
             return patterns
-        
-        # 读取目录下所有JSON文件
         for json_file in sorted(self.patterns_dir.glob('*.json')):
             pattern_id = json_file.stem
             try:
                 with open(json_file, 'r', encoding='utf-8') as f:
                     patterns[pattern_id] = json.load(f)
-                logger.debug(f"Loaded pattern: {pattern_id}")
             except Exception as e:
                 logger.error(f"Error loading pattern {pattern_id}: {e}")
-        
         return patterns
-    
+
     def recommend_structure(self, title: str, doc_type: str = None) -> Dict[str, Any]:
-        """推荐文档结构"""
-        # 匹配文档类型
         candidate_patterns = []
-        
         for pattern_id, pattern in self.patterns.items():
-            # 检查文档类型匹配
             if doc_type and pattern.get('document_type') == doc_type:
                 candidate_patterns.append({
                     'pattern_id': pattern_id,
@@ -299,7 +262,6 @@ class StructureRecommendationService:
                     'confidence': 0.9
                 })
             elif not doc_type:
-                # 基于标题推断类型
                 inferred_type = self._infer_doc_type(title)
                 if pattern.get('document_type') == inferred_type:
                     candidate_patterns.append({
@@ -309,8 +271,7 @@ class StructureRecommendationService:
                         'common_sequence': pattern.get('common_sequence', []),
                         'confidence': 0.7
                     })
-        
-        # 如果没有匹配，返回通用模式
+
         if not candidate_patterns:
             candidate_patterns.append({
                 'pattern_id': 'generic_v1',
@@ -323,20 +284,18 @@ class StructureRecommendationService:
                 'common_sequence': ['opening', 'main_body', 'closing'],
                 'confidence': 0.5
             })
-        
+
         return {
             'title': title,
             'document_type': doc_type or self._infer_doc_type(title),
             'candidate_patterns': candidate_patterns[:3],
-            'recommended_structure': candidate_patterns[0] if candidate_patterns else None,
+            'recommended_structure': candidate_patterns[0],
             'timestamp': datetime.now().isoformat()
         }
-    
+
     def _infer_doc_type(self, title: str) -> str:
-        """根据标题推断文档类型"""
         if not title:
             return '其他'
-        
         type_keywords = {
             '讲话': ['讲话', '强调', '指出'],
             '会议': ['会议', '座谈', '研讨'],
@@ -345,16 +304,13 @@ class StructureRecommendationService:
             '出访': ['出访', '访问', '出席'],
             '指示': ['指示'],
         }
-        
         for doc_type, keywords in type_keywords.items():
             for keyword in keywords:
                 if keyword in title:
                     return doc_type
-        
         return '其他'
-    
+
     def get_patterns(self) -> Dict:
-        """获取所有可用模式"""
         return {
             'patterns': self.patterns,
             'count': len(self.patterns),
@@ -364,29 +320,21 @@ class StructureRecommendationService:
 
 def main():
     import argparse
-    
     parser = argparse.ArgumentParser(description='检索服务')
     parser.add_argument('--db-path', default='data/indexes/document_index.db')
     parser.add_argument('--patterns-dir', default='knowledge/patterns')
-    
     args = parser.parse_args()
-    
-    # 测试检索服务
+
     search_service = DocumentSearchService(Path(args.db_path))
-    
-    # 测试结构推荐服务
+    if search_service.db_path.exists():
+        result = search_service.search(keywords='人工智能', limit=5)
+        print(f"Search results: {result['result']['total']} documents found")
+    else:
+        print(f"Database not found: {args.db_path} (run 'python main.py init-example' first)")
+
     recommend_service = StructureRecommendationService(Path(args.patterns_dir))
-    
-    # 测试搜索
-    result = search_service.search(keywords='人工智能', limit=5)
-    print(f"Search results: {result['result']['total']} documents found")
-    
-    # 测试结构推荐
-    rec_result = recommend_service.recommend_structure(
-        '关于推进人工智能产业发展的重要文件',
-        '指示'
-    )
-    print(f"\nRecommended structure:")
+    rec_result = recommend_service.recommend_structure('关于推进人工智能产业发展的重要文件', '指示')
+    print("\nRecommended structure:")
     print(json.dumps(rec_result, ensure_ascii=False, indent=2))
 
 

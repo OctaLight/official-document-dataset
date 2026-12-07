@@ -84,7 +84,10 @@ def main():
     # full-pipeline 命令
     pipeline_parser = subparsers.add_parser('full-pipeline', help='执行完整流程')
     pipeline_parser.add_argument('--days', '-d', type=int, default=365, help='抓取近N天的数据')
-    
+
+    # init-example 命令：用合成示例快速构建可演示索引（无需联网）
+    subparsers.add_parser('init-example', help='载入内置合成示例并构建索引（新克隆后快速验证）')
+
     args = parser.parse_args()
     
     if not args.command:
@@ -92,14 +95,42 @@ def main():
         return
     
     # 执行命令
+    if args.command == 'init-example':
+        logger.info("载入内置合成示例数据（非真实文献，仅供演示）...")
+        example_file = Path(__file__).resolve().parent / 'examples' / 'sample_documents.jsonl'
+        if not example_file.exists():
+            logger.error(f"示例文件不存在: {example_file}")
+            return
+        with open(example_file, 'r', encoding='utf-8') as f:
+            documents = [json.loads(line) for line in f if line.strip()]
+
+        # 写入结构化数据目录并构建索引
+        structured_dir = Path('data/structured')
+        structured_dir.mkdir(parents=True, exist_ok=True)
+        dataset_path = structured_dir / 'sample_documents.jsonl'
+        with open(dataset_path, 'w', encoding='utf-8') as f:
+            for doc in documents:
+                f.write(json.dumps(doc, ensure_ascii=False) + '\n')
+
+        from scripts.dataset.build_index import IndexBuilder
+        builder = IndexBuilder(Path('data'))
+        builder.build_index(documents)
+        stats = builder.get_statistics()
+        logger.info(f"示例索引构建完成，共 {stats['total_documents']} 篇（合成示例）")
+        logger.info("现在可以运行: python main.py search --keywords 人工智能")
+        return
+
     if args.command == 'crawl':
         logger.info("开始数据抓取...")
         from scripts.crawler.update_recent import UpdateCrawler
         from scripts.crawler.base_crawler import CrawlerConfig
-        
+
         config = CrawlerConfig()
         crawler = UpdateCrawler(config, Path('data/raw'))
         new_articles = crawler.update(args.days)
+        # --output 参数：提示实际落盘位置（爬虫基类写入 data/raw/index/）
+        if args.output != 'data/raw/index/all_articles.json':
+            logger.info(f"注意：抓取结果实际写入 data/raw/index/，指定路径 {args.output} 仅供参考")
         logger.info(f"抓取完成，新增 {len(new_articles)} 篇文章")
         
     elif args.command == 'process':
@@ -120,7 +151,7 @@ def main():
         builder = IndexBuilder(Path('data'))
         
         with open(args.input, 'r', encoding='utf-8') as f:
-            documents = [__import__('json').loads(line) for line in f]
+            documents = [json.loads(line) for line in f if line.strip()]
         
         builder.build_index(documents)
         stats = builder.get_statistics()

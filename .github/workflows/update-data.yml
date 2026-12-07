@@ -1,0 +1,37 @@
+name: Update dataset (incremental)
+
+# 定时增量抓取近 7 天公开文献，并校验数据一致性。
+# 注意：数据文件不入库（.gitignore），本 workflow 仅做验证与产物上传，
+# 不会自动提交数据到仓库；如权利人提出异议请停用本任务。
+on:
+  schedule:
+    - cron: "17 2 * * 1"   # 每周一 02:17 UTC
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "抓取近 N 天数据"
+        required: false
+        default: "7"
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Incremental crawl
+        env:
+          DAYS: ${{ github.event.inputs.days || '7' }}
+        run: python update.py --days "$DAYS"
+      - name: Validate collected data (if any)
+        run: |
+          if [ -f data/structured/all_documents.jsonl ]; then
+            python scripts/dataset/validate_dataset.py -i data/structured/all_documents.jsonl
+          else
+            echo "No data collected; skipping validation."
+          fi
