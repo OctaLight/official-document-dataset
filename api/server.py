@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Official Document Intelligence Service",
     description="官方文献结构化分析与检索服务",
-    version="1.2.1",
+    version="1.2.2",
     lifespan=lifespan
 )
 
@@ -109,7 +109,7 @@ async def root():
     """根路径"""
     return {
         "service": "Official Document Intelligence Service",
-        "version": "1.2.0",
+        "version": "1.2.2",
         "endpoints": {
             "search": "/api/search",
             "document": "/api/documents/{doc_id}",

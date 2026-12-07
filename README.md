@@ -240,10 +240,10 @@ scripts/
   dataset/               数据集构建、FTS5 索引、校验（含 --strict Schema 校验）
   service/               检索、结构推荐、大纲生成、类型推断（doc_types.py）
 schemas/                 文档/模式/结构 JSON Schema
-knowledge/patterns/      7 种结构模式定义
+knowledge/patterns/      8 种结构模式定义（含 summary_v1 工作总结）
 references/              API / 数据流程 / 数据格式文档
 examples/                合成示例数据（开箱验证用，随仓库分发）
-tests/                   测试套件（pytest，14 项）
+tests/                   测试套件（pytest）
 .github/workflows/       CI 与定时增量更新
 ```
 

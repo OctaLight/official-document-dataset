@@ -161,6 +161,7 @@ class DocumentOutlineBuilder:
             'implementation': f'明确{topic}的重点任务和实施路径',
             'closing': f'号召或展望与{topic}相关的未来工作',
             'main_body': f'详细阐述{topic}的主要内容和要求',
+            'explanation': f'客观分析{topic}中存在的不足及原因',
         }
         return hints.get(section_type, f'阐述关于{topic}的相关内容')
     
@@ -186,7 +187,8 @@ class DocumentOutlineBuilder:
             '指示': '关于',
             '会议': '',
             '考察': '',
-            '文章': ''
+            '文章': '',
+            '总结': ''
         }
         
         prefix = prefixes.get(doc_type, '关于')

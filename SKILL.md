@@ -121,7 +121,7 @@ python main.py serve --port 8000
 
 - **四层架构**：原始文档 → 元数据 → 结构分析 → 知识服务
 - **数据结构**：Schema 定义在 `schemas/document.schema.json`
-- **模式库**：`knowledge/patterns/*.json` 存储结构模式（当前 7 种）
+- **模式库**：`knowledge/patterns/*.json` 存储结构模式（当前 8 种，含 `summary_v1` 工作总结）
 - **检索引擎**：SQLite FTS5 + trigram 全文索引。注意 SQLite trigram 要求查询词 ≥3 字符，
   二字词（如「乡村」「人工」）由降级路径（标题 / 关键词 / legacy 词条表）兜住
 - **数据准备**：新克隆后先运行 `python main.py init-example` 载入示例，或按 README 抓取真实数据

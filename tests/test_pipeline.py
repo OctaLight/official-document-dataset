@@ -315,3 +315,48 @@ def test_find_latest_raw_file_prefers_new_articles(tmp_path):
     (index / 'all_articles.json').unlink()
     with pytest.raises(FileNotFoundError):
         find_latest_raw_file(raw)
+
+
+def test_summary_v1_pattern_is_recognized():
+    """summary_v1 必须能被类型推断、recommend 与 outline 全链路识别。"""
+    import sys
+    sys.path.insert(0, str(ROOT))
+    import json
+    import jsonschema
+    from scripts.service.doc_types import infer_doc_type
+    from scripts.service.search import StructureRecommendationService
+    from scripts.service.document_builder import DocumentOutlineBuilder
+
+    patterns_dir = ROOT / 'knowledge' / 'patterns'
+    pattern_path = patterns_dir / 'summary_v1.json'
+    assert pattern_path.exists(), 'summary_v1.json 缺失'
+
+    # 模式文件符合 pattern.schema.json
+    pattern = json.loads(pattern_path.read_text(encoding='utf-8'))
+    schema = json.loads((ROOT / 'schemas' / 'pattern.schema.json').read_text(encoding='utf-8'))
+    jsonschema.validate(pattern, schema)
+    assert pattern['document_type'] == '总结'
+
+    # 类型推断：总结类标题优先命中
+    assert infer_doc_type('XX单位2026年12月党建工作总结') == '总结'
+    assert infer_doc_type('关于2026年度工作的述职报告') == '总结'
+
+    # document_type enum 必须容纳"总结"
+    doc_schema = json.loads((ROOT / 'schemas' / 'document.schema.json').read_text(encoding='utf-8'))
+    assert '总结' in doc_schema['properties']['document_type']['enum']
+
+    # recommend 与 outline 两端都能匹配到 summary_v1
+    recommend = StructureRecommendationService(patterns_dir)
+    r = recommend.recommend_structure('XX单位2026年12月党建工作总结')
+    assert r['document_type'] == '总结'
+    assert r['recommended_structure']['pattern_id'] == 'summary_v1'
+
+    outline = DocumentOutlineBuilder(patterns_dir)
+    o = outline.build_document_outline('XX单位2026年12月党建工作总结')
+    assert o['document_type'] == '总结'
+    assert o['structure_pattern'] == 'summary_v1'
+    section_names = [s['section_name'] for s in o['outline']]
+    assert '基本情况' in section_names
+    assert '主要工作及成效' in section_names
+    assert '存在问题' in section_names
+    assert '下一步打算' in section_names

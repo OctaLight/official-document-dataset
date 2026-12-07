@@ -2,6 +2,17 @@
 
 本文件记录仓库的重要变更，格式参考 Keep a Changelog。
 
+## [1.2.2] - 2026-12-07
+
+### 新增
+- **`summary_v1` 工作总结模式**：模式库从 7 种增至 8 种。结构为「基本情况 → 主要工作及成效 → 存在问题 → 下一步打算」，中立通用、不绑定具体机构，适用于月度/季度/年度、党建/行政/业务各类总结。
+- `doc_types.TYPE_KEYWORDS` 新增"总结"类型（含总结/工作总结/述职/小结/工作汇报），置于最前以保证 "XX单位2026年12月党建工作总结" 等标题优先命中；recommend 与 outline 共用该推断，结果一致。
+- `document_type` enum 补入"总结"；`document_builder` 标题前缀与 `explanation` 段落提示同步适配；`structure.schema.json` 的 section_type enum 补入 `main_body`（与 document.schema.json 对齐）。
+
+### 文档与验证
+- README / SKILL.md / references/data_schema.md 的模式数量更新为 8，并补充 summary_v1 说明。
+- 新增 `test_summary_v1_pattern_is_recognized`：覆盖模式文件 schema 合规、类型推断、enum 容纳、recommend 与 outline 全链路识别及四段结构。
+
 ## [1.2.1] - 2026-12-07
 
 ### 修复（遗留路径漂移）

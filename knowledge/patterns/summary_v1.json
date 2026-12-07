@@ -1,0 +1,78 @@
+{
+  "pattern_id": "summary_v1",
+  "document_type": "总结",
+  "pattern_name": "工作总结标准结构",
+  "version": "1.0",
+  "description": "适用于周期性工作总结的通用结构模式（月度/季度/年度、党建/行政/业务均可套用）。结构保持中立，不绑定任何具体机构或表述立场。",
+  "structure": [
+    {
+      "section_name": "基本情况",
+      "section_type": "background",
+      "order": 1,
+      "required": true,
+      "description": "说明总结的时间范围、责任主体与总体情况",
+      "typical_length": "1段"
+    },
+    {
+      "section_name": "主要工作及成效",
+      "section_type": "main_body",
+      "order": 2,
+      "required": true,
+      "description": "分条列述本期开展的主要工作、举措与成效",
+      "typical_length": "3-8项"
+    },
+    {
+      "section_name": "存在问题",
+      "section_type": "explanation",
+      "order": 3,
+      "required": false,
+      "description": "客观说明存在的不足与原因，不回避问题",
+      "typical_length": "1-3项"
+    },
+    {
+      "section_name": "下一步打算",
+      "section_type": "implementation",
+      "order": 4,
+      "required": true,
+      "description": "针对问题提出下一周期的工作安排与改进措施",
+      "typical_length": "2-5项"
+    }
+  ],
+  "common_sequence": [
+    "background",
+    "main_body",
+    "explanation",
+    "implementation"
+  ],
+  "optional_sections": [
+    "explanation"
+  ],
+  "typical_characteristics": {
+    "length_range": "800-3000字",
+    "tone": "客观、平实、务实",
+    "formality": "正式",
+    "style": "以事实和数据为准，条理清晰，避免空泛表述"
+  },
+  "example_titles": [
+    "XX单位2026年12月党建工作总结",
+    "XX部门2026年度工作总结",
+    "关于2026年第三季度工作的总结"
+  ],
+  "related_patterns": [
+    "instruction_v1",
+    "meeting_v1",
+    "article_v1"
+  ],
+  "evidence_count": 0,
+  "version_info": {
+    "analysis_version": "1.0.0",
+    "dataset_version": "2026.12",
+    "source_snapshot": "2026-12-07",
+    "analysis_period": {
+      "start": "2026-12-07",
+      "end": "2026-12-07"
+    }
+  },
+  "created_at": "2026-12-07",
+  "updated_at": "2026-12-07"
+}
